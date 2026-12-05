@@ -8,8 +8,6 @@ const GuestSchema = mongoose.Schema(
             type: mongoose.Schema.Types.ObjectId,
             ref: 'User',
             default: null,
-            unique: true,
-            sparse: true,
         },
         firstName: {
             type: String,
@@ -34,6 +32,16 @@ const GuestSchema = mongoose.Schema(
         },
     },
     { timestamps: true },
+);
+
+GuestSchema.index(
+    { user: 1 },
+    {
+        unique: true,
+        partialFilterExpression: {
+            user: { $type: 'objectId' },
+        },
+    },
 );
 
 // Validate Create Guest

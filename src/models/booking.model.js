@@ -27,7 +27,7 @@ const BookingSchema = new mongoose.Schema(
                 validator(value) {
                     return value > this.checkInDate;
                 },
-                message: 'check-out Date must be after than check-in Date!.',
+                message: 'Check-out date must be after check-in date.',
             },
         },
         guestsCount: {
@@ -103,11 +103,14 @@ const validateBookingDates = (value, helpers) => {
 // Validate Online Booking
 function validateOnlineBooking(obj) {
     const schema = Joi.object({
-        room: Joi.string().required(),
+        room: Joi.string().hex().length(24).required().messages({
+            'string.hex': 'Room ID must be a valid ObjectId',
+            'string.length': 'Room ID must be a valid ObjectId',
+        }),
         checkInDate: dateOnly.required(),
         checkOutDate: dateOnly.required(),
         guestsCount: Joi.number().integer().min(1).required(),
-        notes: Joi.string().trim().optional(),
+        notes: Joi.string().trim().allow('').optional(),
     })
         .custom(validateBookingDates)
         .messages({

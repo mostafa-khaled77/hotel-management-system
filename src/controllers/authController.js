@@ -6,7 +6,6 @@ const generateToken = require('../utils/jwt');
 const ms = require('ms');
 const googleCallback = asyncHandler(async (req, res) => {
     const user = req.user;
-    console.log(user);
     if (!user) {
         throw new AppError(
             StatusCodes.UNAUTHORIZED,

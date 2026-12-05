@@ -31,14 +31,14 @@ const findOrCreateGoogleUser = async (profile) => {
             await user.save();
         }
     } else {
-        const firstName = profile.name?.givenName?.trim() || 'Google';
-        const lastName = profile.name?.familyName?.trim() || 'User';
+        const firstName = profile.name?.givenName?.trim();
+        const lastName = profile.name?.familyName?.trim();
         const profileImage =
             profile.photos && profile.photos[0] ? profile.photos[0].value : '';
         user = await User.create({
             googleId,
-            firstName,
-            lastName,
+            ...(firstName && { firstName }),
+            ...(lastName && { lastName }),
             email,
             profileImage,
         });

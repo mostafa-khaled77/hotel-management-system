@@ -1,28 +1,32 @@
 const { StatusCodes } = require('http-status-codes');
-const { validateOnlineBooking, Booking } = require('../models/booking.model');
+const {
+    validateOnlineBooking,
+    Booking,
+    validateReceptionBooking,
+} = require('../models/booking.model');
 const AppError = require('../utils/AppError');
 const validationError = require('../utils/validationError');
 const { Room } = require('../models/room.model');
 const ERROR_CODES = require('../constants/errorCodes');
-const todayInHotel = require('../utils/date.utils');
 const { STATUS, SOURCE } = require('../constants/status');
-const { ensureGuestForBookingService } = require('./guest.service');
+const {
+    ensureGuestForBookingService,
+    resolveReceptionGuest,
+} = require('./guest.service');
 const mongoose = require('mongoose');
+const todayInHotel = require('../utils/date.utils');
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
-const createOnlineBookingService = async (userId, bookingData) => {
-    const { error, value } = validateOnlineBooking(bookingData);
-    if (error) {
-        throw validationError(error);
-    }
+const createBookingCore = async ({ value, source, resolveGuest }) => {
+    const today = todayInHotel();
     const checkInDateString = value.checkInDate.toISOString().slice(0, 10);
-    if (checkInDateString < todayInHotel) {
+    if (checkInDateString < today) {
         throw new AppError(
             StatusCodes.BAD_REQUEST,
             ERROR_CODES.BAD_REQUEST,
             'Check in date can not be in the past',
         );
     }
-    const MS_PER_DAY = 24 * 60 * 60 * 1000;
     const totalNights = (value.checkOutDate - value.checkInDate) / MS_PER_DAY;
 
     const session = await mongoose.startSession();
@@ -55,10 +59,14 @@ const createOnlineBookingService = async (userId, bookingData) => {
             }
             const pricePerNight = room.price; // Pricing SnapShot
             const totalPrice = totalNights * pricePerNight;
+            const versionCondition =
+                room.bookingVersion === 0
+                    ? { $in: [0, null] }
+                    : room.bookingVersion;
             const updatedRoom = await Room.findOneAndUpdate(
                 {
                     _id: room._id,
-                    bookingVersion: room.bookingVersion,
+                    bookingVersion: versionCondition,
                     isAvailable: true,
                 },
                 {
@@ -90,7 +98,7 @@ const createOnlineBookingService = async (userId, bookingData) => {
                     'This room is already booked for the selected dates.',
                 );
             }
-            const guest = await ensureGuestForBookingService(userId, session);
+            const guest = await resolveGuest(session);
             [newBooking] = await Booking.create(
                 [
                     {
@@ -101,7 +109,7 @@ const createOnlineBookingService = async (userId, bookingData) => {
                         guestsCount: value.guestsCount,
                         pricePerNight,
                         totalPrice,
-                        source: SOURCE.ONLINE,
+                        source,
                         notes: value.notes,
                     },
                 ],
@@ -114,6 +122,33 @@ const createOnlineBookingService = async (userId, bookingData) => {
     return newBooking;
 };
 
+const createOnlineBookingService = async (userId, bookingData) => {
+    const { error, value } = validateOnlineBooking(bookingData);
+    if (error) {
+        throw validationError(error);
+    }
+    return createBookingCore({
+        value,
+        source: SOURCE.ONLINE,
+        resolveGuest: (session) =>
+            ensureGuestForBookingService(userId, session),
+    });
+};
+
+const createReceptionBookingService = async (bookingData) => {
+    const { error, value } = validateReceptionBooking(bookingData);
+    if (error) {
+        throw validationError(error);
+    }
+    const { guest: guestInputs, ...data } = value;
+    return createBookingCore({
+        value: data,
+        source: SOURCE.RECEPTION,
+        resolveGuest: (session) => resolveReceptionGuest(guestInputs, session),
+    });
+};
+
 module.exports = {
     createOnlineBookingService,
+    createReceptionBookingService,
 };

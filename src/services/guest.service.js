@@ -1,20 +1,17 @@
 const { StatusCodes } = require('http-status-codes');
 const { GUEST_SORT } = require('../constants/guestSort');
-const { Guest } = require('../models/guest.model');
+const { Guest, validateCreateGuest } = require('../models/guest.model');
 const AppError = require('../utils/AppError');
 const guestFilter = require('../utils/guestFilter');
 const getPagination = require('../utils/pagination');
 const getSort = require('../utils/sort');
 const ERROR_CODES = require('../constants/errorCodes');
 const { User } = require('../models/user.model');
+const { default: mongoose } = require('mongoose');
+const validationError = require('../utils/validationError');
 
 const ensureGuestForBookingService = async (userId, session) => {
-    const guest = await Guest.findOne({ user: userId }).session(session);
-    if (guest) {
-        return guest._id;
-    }
     const user = await User.findById(userId)
-        .session(session)
         .select('firstName lastName email phone')
         .session(session);
     if (!user) {
@@ -26,13 +23,17 @@ const ensureGuestForBookingService = async (userId, session) => {
     }
     const firstName = user.firstName?.trim();
     const lastName = user.lastName?.trim();
-    const phone = user.phone?.trim();
     if (!firstName || !lastName) {
         throw new AppError(
             StatusCodes.BAD_REQUEST,
             ERROR_CODES.BAD_REQUEST,
             'Please complete your account profile with a valid first and last name before booking.',
         );
+    }
+
+    const guest = await Guest.findOne({ user: userId }).session(session);
+    if (guest) {
+        return guest._id;
     }
 
     const [newGuest] = await Guest.create(
@@ -42,12 +43,60 @@ const ensureGuestForBookingService = async (userId, session) => {
                 firstName,
                 lastName,
                 email: user.email,
-                phone: phone || '',
+                phone: user.phone?.trim() || '',
             },
         ],
         { session },
     );
     return newGuest._id;
+};
+const resolveReceptionGuest = async (guestInput, session) => {
+    if (typeof guestInput === 'string') {
+        if (!mongoose.isValidObjectId(guestInput)) {
+            throw new AppError(
+                StatusCodes.BAD_REQUEST,
+                ERROR_CODES.BAD_REQUEST,
+                'Invalid guest id',
+            );
+        }
+        const guest = await Guest.findById(guestInput)
+            .select('_id')
+            .session(session);
+        if (!guest) {
+            throw new AppError(
+                StatusCodes.NOT_FOUND,
+                ERROR_CODES.NOT_FOUND,
+                'Guest Not Found',
+            );
+        }
+        return guest._id;
+    } else if (
+        typeof guestInput === 'object' &&
+        guestInput !== null &&
+        !Array.isArray(guestInput)
+    ) {
+        const { error, value } = validateCreateGuest(guestInput);
+        if (error) {
+            throw validationError(error);
+        }
+        const [newGuest] = await Guest.create(
+            [
+                {
+                    firstName: value.firstName,
+                    lastName: value.lastName,
+                    email: value.email,
+                    phone: value.phone,
+                },
+            ],
+            { session },
+        );
+        return newGuest._id;
+    }
+    throw new AppError(
+        StatusCodes.BAD_REQUEST,
+        ERROR_CODES.BAD_REQUEST,
+        'Invalid guest input',
+    );
 };
 
 const getAllGuestsService = async (query) => {
@@ -130,4 +179,5 @@ module.exports = {
     updateGuestService,
     deleteGuestService,
     ensureGuestForBookingService,
+    resolveReceptionGuest,
 };

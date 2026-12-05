@@ -4,12 +4,14 @@ const { errorHandler, notFound } = require('./middlewares/errorHandler');
 const logger = require('./middlewares/logger');
 const cookieParser = require('cookie-parser');
 require('./config/passport');
+const cors = require('cors');
 
 // Init App
 const app = express();
 
 // Apply MiddleWares
 app.use(express.json());
+app.use(cors());
 app.use(cookieParser());
 app.use(logger);
 app.use(successResponse);
