@@ -4,10 +4,10 @@ const { toJSONPlugin } = require('../config/toJSON.plugin');
 
 const GuestSchema = mongoose.Schema(
     {
-        user:{
-            type:mongoose.Schema.Types.ObjectId,
-            ref:'User',
-            default:null,
+        user: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'User',
+            default: null,
         },
         firstName: {
             type: String,
@@ -32,6 +32,16 @@ const GuestSchema = mongoose.Schema(
         },
     },
     { timestamps: true },
+);
+
+GuestSchema.index(
+    { user: 1 },
+    {
+        unique: true,
+        partialFilterExpression: {
+            user: { $type: 'objectId' },
+        },
+    },
 );
 
 // Validate Create Guest

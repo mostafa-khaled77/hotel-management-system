@@ -10,12 +10,13 @@ const UserSchema = new mongoose.Schema(
             required: true,
             unique: true,
         },
-        userName: {
+        firstName: {
             type: String,
             trim: true,
-            required: true,
-            minlength: 2,
-            maxlength: 40,
+        },
+        lastName: {
+            type: String,
+            trim: true,
         },
         email: {
             type: String,
@@ -48,10 +49,13 @@ const User = mongoose.model('User', UserSchema);
 
 function validateUpdateUser(obj) {
     const schema = Joi.object({
-        userName: Joi.string().trim().min(2).max(40),
+        firstName: Joi.string().trim().min(1),
+        lastName: Joi.string().trim().min(1),
         profileImage: Joi.string().trim().allow(''),
         phone: Joi.string().trim().allow(''),
-    }).min(1);
+    })
+        .min(1)
+        .unknown(false);
 
     return schema.validate(obj, { abortEarly: false });
 }

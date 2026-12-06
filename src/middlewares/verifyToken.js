@@ -31,7 +31,6 @@ const verifyToken = asyncHandler(async (req, res, next) => {
         req.user = decode;
         next();
     } catch (err) {
-        console.log(err);
         throw new AppError(
             StatusCodes.UNAUTHORIZED,
             ERROR_CODES.UNAUTHORIZED,

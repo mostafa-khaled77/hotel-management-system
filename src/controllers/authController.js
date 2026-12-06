@@ -25,7 +25,8 @@ const googleCallback = asyncHandler(async (req, res) => {
             message: 'Logged in successfully',
             user: {
                 id: user.id,
-                userName: user.userName,
+                firstName: user.firstName,
+                lastName: user.lastName,
                 email: user.email,
                 role: user.role,
                 profileImage: user.profileImage,
