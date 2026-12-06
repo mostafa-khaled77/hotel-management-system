@@ -7,9 +7,11 @@ const {
 const {
     createOnlineBooking,
     createReceptionBooking,
+    getUserBookings,
 } = require('../controllers/BookingController');
 
 router.post('/online', verifyToken, createOnlineBooking);
 router.post('/reception', verifyTokenAndAdmin, createReceptionBooking);
+router.get('/my-bookings', verifyToken, getUserBookings);
 
 module.exports = router;

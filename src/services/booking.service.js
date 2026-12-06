@@ -15,6 +15,9 @@ const {
 } = require('./guest.service');
 const mongoose = require('mongoose');
 const todayInHotel = require('../utils/date.utils');
+const { Guest } = require('../models/guest.model');
+const getPagination = require('../utils/pagination');
+const { BOOKINGS_GUEST_SORT } = require('../constants/bookingSort');
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 const createBookingCore = async ({ value, source, resolveGuest }) => {
@@ -148,7 +151,41 @@ const createReceptionBookingService = async (bookingData) => {
     });
 };
 
+const getUserBookingsServices = async (userId, query) => {
+    const guest = await Guest.findOne({ user: userId });
+
+    const { page, limit, skip } = getPagination(query);
+
+    let bookingList = [];
+    let total = 0;
+
+    if (guest) {
+        const filter = {
+            guest: guest._id,
+        };
+
+        [bookingList, total] = await Promise.all([
+            Booking.find(filter)
+                .sort(BOOKINGS_GUEST_SORT.DEFAULT)
+                .skip(skip)
+                .limit(limit),
+            Booking.countDocuments(filter),
+        ]);
+    }
+
+    return {
+        bookingList,
+        pagination: {
+            page,
+            limit,
+            total,
+            totalPages: Math.ceil(total / limit),
+        },
+    };
+};
+
 module.exports = {
     createOnlineBookingService,
     createReceptionBookingService,
+    getUserBookingsServices,
 };

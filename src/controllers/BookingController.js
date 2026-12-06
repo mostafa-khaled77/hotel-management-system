@@ -3,6 +3,7 @@ const { StatusCodes } = require('http-status-codes');
 const {
     createOnlineBookingService,
     createReceptionBookingService,
+    getUserBookingsServices,
 } = require('../services/booking.service');
 
 /**
@@ -29,7 +30,24 @@ const createReceptionBooking = asyncHandler(async (req, res) => {
     res.success(booking, StatusCodes.CREATED);
 });
 
+/**
+ * @desc  Get User Bookings
+ * @route /api/v1/bookings/my-bookings
+ * @method GET
+ * @access private(only Users)
+ */
+const getUserBookings = asyncHandler(async (req, res) => {
+    const userId = req.user.id;
+    const query = req.query;
+    const { bookingList, pagination } = await getUserBookingsServices(
+        userId,
+        query,
+    );
+    res.success(bookingList, StatusCodes.OK, pagination);
+});
+
 module.exports = {
     createOnlineBooking,
     createReceptionBooking,
+    getUserBookings,
 };
