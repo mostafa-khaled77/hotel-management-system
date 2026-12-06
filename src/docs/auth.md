@@ -39,14 +39,15 @@ The Google strategy passes the provider profile to
 - The service requires the profile to contain an email.
 - It searches by either Google ID or email.
 - If an email-matched account has no `googleId`, it attaches the Google ID and
-  saves the user.
-- Otherwise, it creates a user using the Google ID, display name (or
-  `Google User` fallback), email, and first profile photo (or an empty string).
+  saves the user only when Google's email is verified; an unverified email is
+  rejected with `400 Bad Request`.
+- Otherwise, it creates a user using the Google ID, the profile's given and
+  family names when present, email, and first profile photo (or an empty
+  string). First and last names are optional in the User schema.
 - The User model defaults new users to the `user` role.
 
-The User schema also requires a unique `googleId`, `userName`, and unique
-`email`; see [Users Module](./users.md#user-schema) for its fields and
-constraints.
+The User schema requires unique `googleId` and `email`; see
+[Users Module](./users.md#user-schema) for its fields and constraints.
 
 ## JWT and cookie
 
@@ -59,7 +60,7 @@ sets the token in a cookie named `token` with:
 | `httpOnly` | `true` |
 | `secure` | `true` only when `NODE_ENV === 'production'` |
 | `sameSite` | `lax` |
-| `maxAge` | 30 days |
+| `maxAge` | Parsed from `JWT_EXPIRES_IN` using the `ms` package |
 
 The controller does not return the JWT in its JSON response. The successful
 response is `200 OK`:
@@ -70,7 +71,8 @@ response is `200 OK`:
     "message": "Logged in successfully",
     "user": {
       "id": "66a1b2c3d4e5f67890123456",
-      "userName": "Example User",
+      "firstName": "Example",
+      "lastName": "User",
       "email": "user@example.com",
       "role": "user",
       "profileImage": "",

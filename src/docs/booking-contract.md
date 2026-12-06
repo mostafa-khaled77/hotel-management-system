@@ -6,23 +6,23 @@ exist.
 
 ## Scope and endpoint
 
-The app mounts `src/routes/booking.js` at `/api/v1/bookings`. The only active
-booking route is:
+The app mounts `src/routes/booking.js` at `/api/v1/bookings`. The active booking
+creation routes are:
 
 | Method | Path | Access | Success |
 | --- | --- | --- | --- |
 | `POST` | `/api/v1/bookings/online` | Any caller with a valid JWT | `201 Created` |
+| `POST` | `/api/v1/bookings/reception` | Admin only | `201 Created` |
 
 Authentication uses `verifyToken`. It accepts a Bearer token in the
 `Authorization` header or the `token` cookie when the Authorization header is
-absent. The route does not restrict the caller to a particular role. The
-controller obtains the User ID from `req.user.id`; the client does not choose
-the Guest or User association.
+absent. The online route does not restrict the caller to a particular role.
+The controller obtains the User ID from `req.user.id`; the client does not
+choose the Guest or User association. The reception route uses
+`verifyTokenAndAdmin`.
 
-No query or path parameters are used. `src/routes/bookings.js` is not mounted
-and does not implement additional booking operations. Although the model
-exports `validateReceptionBooking` and `validateBookingStatusUpdate`, there is
-no active reception, list, detail, status-update, or cancellation endpoint.
+No query or path parameters are used. There are no Booking list, detail,
+status-update, or cancellation endpoints.
 
 ## Request and validation
 
@@ -48,26 +48,72 @@ The Joi online-booking schema accepts only these fields:
 
 | Field | Rule |
 | --- | --- |
-| `room` | Required string. Joi does not validate its ObjectId format. |
+| `room` | Required 24-character hexadecimal ObjectId string. |
 | `checkInDate` | Required exact `YYYY-MM-DD` string; must be a real calendar date. |
 | `checkOutDate` | Required exact `YYYY-MM-DD` string; must be later than check-in. |
 | `guestsCount` | Required integer, minimum `1`. |
-| `notes` | Optional trimmed string. |
+| `notes` | Optional trimmed string; an empty string is allowed. |
 
 Unknown fields are rejected by Joi. The client cannot set `guest`, `source`,
-`status`, `paymentStatus`, `pricePerNight`, or `totalPrice`. An empty `notes`
-string is not accepted by the current Joi string rule.
+`status`, `paymentStatus`, `pricePerNight`, or `totalPrice`.
 
 Both date strings are parsed as UTC midnight after a calendar-date round trip
 check. The service rejects a check-in date earlier than the current
-`Africa/Cairo` calendar date with `400 BAD_REQUEST`. `todayInHotel` is computed
-when the date utility module is loaded, not on each request; a long-running
-process can therefore retain a stale value after Cairo midnight.
+`Africa/Cairo` calendar date with `400 BAD_REQUEST`. The date utility computes
+the current Cairo date each time the service checks a booking.
 
-Because `room` is checked only as a string by Joi and the route has no
-ObjectId-validation middleware, a well-formed but nonexistent Room returns
-`404 NOT_FOUND`; a malformed ObjectId can become an unhandled Mongoose cast
-error and use the generic error handling path.
+Joi validates the `room` value's hexadecimal format and length. A valid
+ObjectId that does not match a Room returns `404 NOT_FOUND`.
+
+## Reception booking
+
+`POST /api/v1/bookings/reception` requires an admin JWT. It creates a
+walk-in/reception booking and accepts a Guest ID or new Guest details:
+
+```http
+POST /api/v1/bookings/reception
+Authorization: Bearer <admin JWT>
+Content-Type: application/json
+```
+
+```json
+{
+  "guest": {
+    "firstName": "Sam",
+    "lastName": "Taylor",
+    "email": "sam.taylor@example.com",
+    "phone": "01012345678"
+  },
+  "room": "66a1b2c3d4e5f67890123456",
+  "checkInDate": "2027-01-15",
+  "checkOutDate": "2027-01-18",
+  "guestsCount": 1,
+  "notes": "Walk-in"
+}
+```
+
+`guest` is required and can be either a string Guest ID or an object containing
+new Guest details. For an object, `firstName` and `lastName` are required and
+at least one of the `email` or `phone` fields must be supplied. A supplied
+phone must match the Guest create rule `01[0125]` followed by eight digits.
+When `guest` is a string, the service validates it as a MongoDB ObjectId and
+requires the referenced Guest to exist.
+
+The other accepted fields are `room` (required string), `checkInDate` and
+`checkOutDate` (the same exact date rules as online booking), `guestsCount`
+(required integer, minimum `1`), and optional trimmed `notes`. Unknown fields
+are rejected. Unlike the online route, the reception schema does not validate
+the `room` string's ObjectId format before Mongoose looks it up. An empty
+`notes` string is not accepted.
+
+An inline Guest object is created in the same transaction as the Booking; a
+Guest ID reuses an existing record. The resulting Booking uses source
+`reception`. Guest ID or details, source, status, payment status, and prices
+cannot otherwise be supplied as Booking fields by the client.
+
+Reception-specific outcomes include `400 BAD_REQUEST` for a malformed Guest
+ID, `404 NOT_FOUND` when the Guest ID does not exist, and `409 DUPLICATE_KEY`
+if creating the inline Guest conflicts with a unique value.
 
 ## Online booking flow
 
@@ -95,41 +141,42 @@ The implemented flow is:
 The User-to-Guest resolver first searches for a Guest whose `user` equals the
 authenticated User ID and reuses that Guest without refreshing its details. If
 none exists, it loads the User's `firstName`, `lastName`, `email`, and `phone`.
-A missing User produces `404 NOT_FOUND`. The resolver rejects missing or blank
-names with `400 BAD_REQUEST`; however, the User schema defaults absent names
-to `Google` and `User`, so a hydrated User may supply those placeholders and
-pass this check. Otherwise, the resolver creates a linked Guest using the
-names and email, and the User phone or an empty string. The Guest create and
-lookup use the booking session.
+A missing User produces `404 NOT_FOUND`. The User schema has no first- or
+last-name defaults, so missing or blank names fail the resolver's
+`400 BAD_REQUEST` check until the profile is completed. Otherwise, the resolver
+creates a linked Guest using the names and email, and the User phone or an empty
+string. The Guest create and lookup use the booking session.
 
-The Guest schema declares unique sparse indexes for `user` and `email`.
+The Guest schema declares a partial unique index for `user` and a unique sparse
+index for `email`. The `user` index applies only to ObjectId values, so multiple
+unlinked Guests whose `user` is `null` are not in conflict with that index.
 Duplicate-key errors during Guest creation propagate as `409 DUPLICATE_KEY`;
 the booking service does not recover by reloading a Guest after such an error.
 Whether those indexes exist in a particular database is not verified here.
-The `user` field also defaults to `null`; because a sparse index includes
-documents where the indexed field exists with a `null` value, multiple
-unlinked Guest documents may conflict if this unique index is active. That
-affects unlinked Guest creation, not the normal online path that assigns a
-User ID.
 
 ## Room availability and concurrent requests
 
 The Room schema declares `bookingVersion` as a Number with default `0` and
-`select: false`. The online booking service explicitly selects it and performs
-this compare-and-increment update in the transaction:
+`select: false`. Both booking flows explicitly select it and perform this
+compare-and-increment update in the transaction:
 
 ```js
-{
+const versionCondition =
+  room.bookingVersion === 0 ? { $in: [0, null] } : room.bookingVersion;
+const versionFilter = {
   _id: room._id,
-  bookingVersion: room.bookingVersion,
+  bookingVersion: versionCondition,
   isAvailable: true
-}
+};
 ```
 
-The update increments `bookingVersion`. If it returns no Room, the service
-throws `409 CONFLICT` with the message “Room availability has changed. Please
-try again.” The version is updated transactionally, so a later error in the
-same transaction does not commit that increment.
+When the loaded version is `0`, the filter matches a stored `0` or a missing or
+null version; otherwise, it matches the exact loaded version. The service
+passes `versionFilter` to `findOneAndUpdate`, which increments
+`bookingVersion`. If it returns no Room, the service throws
+`409 CONFLICT` with the message “Room availability has changed. Please try
+again.” The version is updated transactionally, so a later error in the same
+transaction does not commit that increment.
 
 The version is per Room: requests targeting the same Room contend on its
 versioned document; different Rooms do not share this version check and can
@@ -143,11 +190,10 @@ and are not retried by application code.
 
 MongoDB transactions require a transaction-capable deployment, such as a
 replica set or `mongos`. The connection code does not configure a transaction
-fallback. If an existing Room document lacks a stored `bookingVersion`, a
-hydrated Mongoose default does not itself populate that field in MongoDB; the
-conditional database update may therefore fail to match `bookingVersion: 0`
-and return the version-conflict response. Rooms inserted through the current
-Mongoose seeder receive the schema default unless defaults are bypassed.
+fallback. If an existing Room document lacks a stored `bookingVersion`, the
+zero-version filter accepts that missing value and increments it on a
+successful booking. Rooms inserted through the current Mongoose seeder receive
+the schema default unless defaults are bypassed.
 
 ## Overlap, dates, and capacity
 
@@ -205,16 +251,16 @@ The Mongoose Booking schema contains:
 | `totalPrice` | Required, non-negative server calculation: nights times `pricePerNight`. |
 | `status` | Enum `confirmed`, `checked-in`, `checked-out`, `cancelled`; defaults to `confirmed`. |
 | `paymentStatus` | Enum `unpaid`, `paid`, `refunded`; defaults to `unpaid`. |
-| `source` | Required enum `online` or `reception`; this endpoint sets `online`. |
+| `source` | Required enum `online` or `reception`; set from the route used. |
 | `notes` | Optional trimmed string. |
 
 The schema also enables Mongoose `createdAt` and `updatedAt` timestamps.
 
-The client cannot submit or override the Guest, source, status, payment status,
-or prices. No payment processor or payment/status management endpoint is
-implemented. New bookings retain the schema defaults `confirmed` and `unpaid`.
-The `reception` source value and status values other than the default remain
-schema-level values, not active API flows.
+The client cannot submit or override the Booking's source, status, payment
+status, or prices. The Guest is selected by the online flow or supplied as a
+Guest ID/new Guest details to the reception flow. No payment processor or
+payment/status management endpoint is implemented. New bookings retain the
+schema defaults `confirmed` and `unpaid`.
 
 The schema declares these non-unique indexes:
 
@@ -264,9 +310,10 @@ Known error handling:
 | HTTP status | Error code | Current cases |
 | --- | --- | --- |
 | `400` | `VALIDATION_ERROR` | Joi body/date validation errors; response includes Joi field details. |
-| `400` | `BAD_REQUEST` | Past check-in, excess room capacity, or missing/blank User names for Guest creation. |
+| `400` | `BAD_REQUEST` | Past check-in, excess room capacity, missing/blank User names for online Guest creation, or malformed reception Guest ID. |
 | `401` | `UNAUTHORIZED` | Missing or invalid JWT. |
-| `404` | `NOT_FOUND` | Room or authenticated User does not exist. |
+| `403` | `FORBIDDEN` | Authenticated non-admin calls the reception route. |
+| `404` | `NOT_FOUND` | Room or authenticated User does not exist, or the reception Guest ID has no matching Guest. |
 | `409` | `CONFLICT` | Room is unavailable, the versioned Room update matches no document, or a non-cancelled Booking overlaps. |
 | `409` | `DUPLICATE_KEY` | MongoDB duplicate-key error, such as a conflicting Guest unique value. |
 | `500` | Generic/underlying error code | Unhandled cast, validation, transaction, or database errors. These are not mapped to booking-specific codes. |
@@ -278,14 +325,16 @@ application status/value, and maps MongoDB duplicate-key errors to
 
 ## Implementation boundaries and caveats
 
-- Only online booking creation is an active Booking API. Reception validation
-  exists in the model but is not wired to a route or service flow.
+- Online and reception booking creation are active. Reception booking requires
+  an admin and supports an existing Guest ID or inline Guest details.
 - There are no Booking list, detail, owner-history, status, or cancellation
   endpoints.
 - `bookingVersion` provides a per-Room conditional write inside the
   transaction; no separate interval-exclusion index or application retry loop
   is implemented.
-- `todayInHotel` is captured at module load, so a server kept running across
-  Cairo midnight may compare against the previous day's value.
-- A malformed ObjectId string for `room` is not rejected by Joi or route
-  middleware and can surface as a generic server error.
+- The service calculates the current `Africa/Cairo` date when it checks each
+  booking, so a running process does not retain yesterday's date after
+  midnight.
+- Online booking validates `room` as a 24-character hexadecimal string before
+  lookup; reception booking only requires a string, so a malformed value can
+  surface as a generic Mongoose cast error.
