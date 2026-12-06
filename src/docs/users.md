@@ -21,17 +21,16 @@ or the `token` cookie and assigns the decoded payload to `req.user`.
 `verifyTokenAndAuthorization` allows deletion when the authenticated user's
 ID matches `:id` or the user's role is `admin`.
 
-The users router does not attach `validateObjectId` to its `:id` routes. Invalid
-IDs are not rejected by a dedicated route middleware. Mongoose cast errors go
-to the application error handler, which responds with its generic
-`500 Internal Server Error` fallback for errors without an explicit status.
+The `:id` routes use `validateObjectId`. A malformed MongoDB ObjectId is
+rejected with `400 Bad Request` before the controller runs.
 
 ## User schema
 
 | Field | Mongoose type | Required | Constraints | Default |
 | --- | --- | --- | --- | --- |
 | `googleId` | `String` | Yes | Unique | — |
-| `userName` | `String` | Yes | Trimmed; minimum length `2`; maximum length `40` | — |
+| `firstName` | `String` | No | Trimmed | — |
+| `lastName` | `String` | No | Trimmed | — |
 | `email` | `String` | Yes | Lowercase, trimmed, unique | — |
 | `profileImage` | `String` | No | Trimmed | `''` |
 | `phone` | `String` | No | Trimmed | `''` |
@@ -47,13 +46,15 @@ one field is required; unknown fields are rejected.
 
 | Field | Joi rule |
 | --- | --- |
-| `userName` | String, trimmed, length `2`–`40` |
+| `firstName` | Optional string, trimmed, minimum length `1` |
+| `lastName` | Optional string, trimmed, minimum length `1` |
 | `profileImage` | String, trimmed; empty string allowed |
 | `phone` | String, trimmed; empty string allowed |
 
-The profile update endpoint does not permit changing `role`, `googleId`, or
-`email`. The role endpoint does not use a Joi schema; it updates `role` using
-Mongoose validators, which enforce the schema enum.
+If the current user is missing either name, the update must provide both
+`firstName` and `lastName` to complete the profile. The profile update endpoint
+does not permit changing `role`, `googleId`, or `email`. The role endpoint
+validates `role` as `admin` or `user` with Joi.
 
 ## Endpoint details
 
@@ -61,7 +62,8 @@ Mongoose validators, which enforce the schema enum.
 
 `GET /api/v1/users/me` — **Authenticated user**
 
-Looks up the user by the ID in the JWT. The returned document excludes `role`.
+Looks up the user by the ID in the JWT and returns the full User document,
+including `role`.
 
 - `200 OK`: user returned in `data`.
 - `401 Unauthorized`: token missing or invalid.
@@ -71,8 +73,9 @@ Looks up the user by the ID in the JWT. The returned document excludes `role`.
 
 `PATCH /api/v1/users/updateUser` — **Authenticated user**
 
-Updates the authenticated user's `userName`, `profileImage`, and/or `phone`.
-The request body follows the Joi rules above. The returned user excludes `role`.
+Updates the authenticated user's `firstName`, `lastName`, `profileImage`,
+and/or `phone`. The request body follows the Joi rules above. The returned
+user includes `role`.
 
 - `200 OK`: updated user returned in `data`.
 - `400 Bad Request`: invalid or empty body.
@@ -90,7 +93,7 @@ Query parameters:
 | `page` | Positive integer; defaults to `1`. |
 | `limit` | Positive integer; defaults to `20`; values above `100` are capped at `100`. |
 
-The result excludes each user's `role`. The response follows the standard
+The result includes each user's `role`. The response follows the standard
 pagination contract: `data` is the user array and `pagination` is a sibling
 property.
 
@@ -102,10 +105,12 @@ property.
     {
       "id": "66a1b2c3d4e5f67890123456",
       "googleId": "google-user-id",
-      "userName": "Example User",
+      "firstName": "Example",
+      "lastName": "User",
       "email": "user@example.com",
       "profileImage": "",
       "phone": "",
+      "role": "user",
       "createdAt": "2026-10-04T01:00:00.000Z",
       "updatedAt": "2026-10-04T01:00:00.000Z"
     }
@@ -156,15 +161,15 @@ Request body:
 ```
 
 Allowed role values are `admin` and `user`. Mongoose's update validators enforce
-the role enum. Success returns the updated user in `data`.
+the role enum, and the request is validated with Joi. Success returns the
+updated user in `data`.
 
 - `200 OK`: role updated.
 - `401 Unauthorized`: token missing or invalid.
 - `403 Forbidden`: caller is not an admin.
 - `404 Not Found`: no user matches the ID.
-- A value outside the role enum fails Mongoose validation and is handled by the
-  generic error middleware; the current code does not convert this validation
-  error to a `400` response.
+- A value outside the role enum returns `400 Bad Request` with validation
+  details.
 
 ## Response and error envelopes
 

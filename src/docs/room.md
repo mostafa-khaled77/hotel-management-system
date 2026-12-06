@@ -39,6 +39,7 @@ The Mongoose `Room` schema defines these fields:
 | `floor` | `Number` | No | None | — |
 | `description` | `String` | No | Trimmed | — |
 | `isAvailable` | `Boolean` | No | None | `true` |
+| `bookingVersion` | `Number` | No | Internal booking-concurrency counter; excluded from queries by default and not accepted in request bodies | `0` |
 
 Mongoose timestamps add `createdAt` and `updatedAt`. The model's JSON
 transformation exposes `_id` as the string `id` and removes `_id` and `__v`.
