@@ -157,6 +157,46 @@ function validateBookingStatusUpdate(obj) {
     return schema.validate(obj, { abortEarly: false });
 }
 
+// Validate Get All Booking Filter
+function validateGetAllBookingsQueries(value) {
+    const schema = Joi.object({
+        status: Joi.string()
+            .custom((value, helpers) => {
+                const statuses = value
+                    .split(',')
+                    .map((status) => status.trim());
+                if (
+                    !statuses.every((status) =>
+                        Object.values(STATUS).includes(status),
+                    )
+                ) {
+                    return helpers.error('any.invalid');
+                }
+                return value;
+            })
+            .optional(),
+        source: Joi.string()
+            .custom((value, helpers) => {
+                const sources = value.split(',').map((source) => source.trim());
+                if (
+                    !sources.every((source) =>
+                        Object.values(SOURCE).includes(source),
+                    )
+                ) {
+                    return helpers.error('any.invalid');
+                }
+                return value;
+            })
+            .optional(),
+        room: Joi.string().hex().length(24).optional(),
+        guest: Joi.string().hex().length(24).optional(),
+        page: Joi.string().optional(),
+        limit: Joi.string().optional(),
+        sort: Joi.string().optional(),
+    });
+    return schema.validate(value, { abortEarly: false });
+}
+
 BookingSchema.plugin(toJSONPlugin);
 BookingSchema.index({ room: 1, checkInDate: 1, checkOutDate: 1 }); // Fast lookup for date-range overlap checks on a specific room
 BookingSchema.index({ room: 1, status: 1, checkInDate: 1, checkOutDate: 1 }); // Optimize active booking overlap checks (filtering out cancelled bookings)
@@ -169,4 +209,5 @@ module.exports = {
     validateOnlineBooking,
     validateReceptionBooking,
     validateBookingStatusUpdate,
+    validateGetAllBookingsQueries,
 };

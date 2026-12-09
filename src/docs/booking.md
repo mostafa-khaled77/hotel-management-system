@@ -1,348 +1,623 @@
 # Booking Module Architectural Contract
-
-This document defines the proposed architecture, persistence contract, business
-rules, and HTTP API for the Hotel Management System booking module. It is a
-forward-looking contract; the booking model and routes are not yet part of the
-current implementation.
+This document defines the architecture, persistence contract, business rules, and HTTP API for the Hotel Management System booking module. It distinguishes between currently implemented behavior and planned functionality.
 
 ## 1. Overview and architecture
-
-The Booking module connects a `Room` to the operational `Guest` who will stay
-there for a specified date range. A booking is the source of truth for
-date-specific room occupancy; a room's `isAvailable` flag is not sufficient to
-determine whether it is available for a particular stay.
+The Booking module connects a `Room` to the operational `Guest` who will stay there for a specified date range. A booking is the source of truth for date-specific room occupancy; a room's `isAvailable` flag alone is not sufficient to determine whether it is available for a particular stay.
 
 Bookings enter the system through two sources:
 
-| Source      | Caller and flow                                                                                 | Guest handling                                                                                                                                                       |
-| ----------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `online`    | An authenticated user submits a booking request through the website.                            | Resolve or create the user's `Guest` profile on demand, then associate it with the booking.                                                                          |
-| `reception` | An authenticated `Admin` creates a booking for a walk-in guest or assists a guest at reception. | The Admin provides guest details or selects an eligible existing guest profile. Reception-created walk-in profiles have no online `User` association (`user: null`). |
+Source | Caller and flow | Guest handling
 
-Both entry points use the same availability, capacity, date, and pricing rules.
-The client chooses a room and requested stay dates; the server validates the
-request and creates the booking. The `source` field records which flow created
-the record and is assigned by the server, not trusted from the request body.
+`online` | An authenticated user submits a booking request through the website. | Resolve or create the user's `Guest` profile on demand, then associate it with the booking.
+
+`reception` | An authenticated `Admin` creates a booking for a walk-in guest or assists a guest at reception. | The Admin provides guest details or selects an existing Guest profile.
+Both entry points use the same availability, capacity, date, and pricing rules. The client chooses a room and requested stay dates; the server validates the request and creates the booking. The `source` field records which flow created the record and is assigned by the server, not trusted from the request body.
 
 ### Online guest auto-resolution
-
-For an authenticated online request, call
-`ensureGuestForBookingService(userId)` before creating the booking:
+For an authenticated online request, the service calls `ensureGuestForBookingService(userId)` to resolve the Guest profile:
 
 1. Look up the `Guest` associated with the authenticated `User`.
-2. If one exists, reuse it.
-3. If one does not exist, create a `Guest` from the account's available details
-   and associate it with that user.
-4. Use the resulting guest ID on the booking.
+2. If one exists, reuse it without refreshing its details.
+3. If one does not exist, load the User's `firstName`, `lastName`, `email`, and `phone`.
+4. Validate that the User has non-empty first and last names.
+5. Create a linked Guest using the User's details and associate it with that User.
+6. Use the resulting Guest ID on the booking.
+This on-demand strategy avoids creating Guest records for website visitors who never book.
 
-This on-demand strategy avoids creating `Guest` records for website visitors
-who never book. The current User model has `userName`, required `email`, and
-`phone` (defaulting to an empty string); it has no `name`, `firstName`, or
-`lastName` field. The Guest model requires both `firstName` and `lastName`,
-while `email` and `phone` are optional. Map the User's `email` to Guest
-`email`; this satisfies the guest-create validator's email-or-phone rule
-unless the email conflicts with another Guest's unique email. Map `phone` only
-when non-empty and valid under the current guest validator's
-`/^01[0125][0-9]{8}$/` pattern.
+The current User schema has no first- or last-name defaults. Therefore, missing or blank names cause the resolver to reject the booking with `400 BAD_REQUEST` until the profile is completed. The resolver does not derive names from `userName` or create placeholder names.
 
-`userName` is a display name with a length constraint but no guarantee that it
-contains both a first and last name. The resolver must define and apply an
-explicit name-parsing rule that produces non-empty `firstName` and `lastName`.
-If it cannot do so, it must fail clearly and require the account/guest profile
-to be completed; it must not create a Guest with missing names or fabricated
-placeholder values. A Guest email uniqueness conflict must also be surfaced
-for reconciliation rather than silently linking a profile by email to a
-different User.
+The Guest schema declares a partial unique index for `user` and a unique sparse index for `email`. The `user` index applies only to ObjectId values, allowing multiple unlinked reception Guests with `user: null`.
 
-No `src/services/guest.service.js` or
-`ensureGuestForBookingService(userId)` implementation currently exists. The
-above behavior is the required future service contract, not a description of
-implemented behavior. The Guest `user` reference currently defaults to `null`
-and is not unique. To prevent concurrent booking requests from creating
-multiple Guest profiles for one User, the implementation must enforce
-uniqueness for non-null User references (for example, with a partial unique
-index restricted to ObjectId values) and handle a concurrent create by
-loading the already-associated Guest. The index must allow multiple reception
-Guest records with `user: null`.
-
-The guest profile is resolved before booking validation, so a rejected booking
-(for example, a date conflict) may still leave a Guest profile associated with
-the user. This is intentional: the profile is needed for any future booking
-attempt and creation is idempotent via the unique `user` reference.
+Duplicate-key errors during Guest creation propagate as `409 DUPLICATE_KEY`. The booking service does not recover by reloading a Guest after such an error.
 
 ### Reception and walk-in guest resolution
+An Admin may provide a guest's details to create a Guest profile or select an existing Guest profile.
 
-An Admin may provide a guest's details to create a guest profile or select an
-existing eligible profile. A profile created for a walk-in guest
-without an online account must have `user: null`; it is not linked to an
-arbitrary website account. Reception flow must not accept a client-supplied `user` association. When
-selecting an existing profile, preserve its stored
-user reference rather than changing the association as a side effect of
-booking.
+A profile created for a walk-in guest without an online account has `user: null`; it is not linked to an arbitrary website account.
+
+The reception flow supports two forms of `guest`:
+
+- A string containing the ID of an existing Guest.
+- An object containing new Guest details.
+For a new Guest object, `firstName` and `lastName` are required, and at least one of `email` or `phone` must be supplied. A supplied phone must match the Guest create rule `01[0125]` followed by eight digits.
+
+The Guest creation and Booking creation occur in the same transaction.
 
 ## 2. Mongoose booking schema contract
+The Booking model uses timestamps and the project's standard JSON transformation so serialized documents expose `id` and omit internal MongoDB fields.
 
-The following is the logical Mongoose contract. The model should use timestamps
-and the project's standard JSON transformation so serialized documents expose
-`id` and omit internal MongoDB fields.
+Field | Type | Required | Constraints and behavior
 
-| Field           | Type                    | Required | Constraints and behavior                                                                                                 |
-| --------------- | ----------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `guest`         | `ObjectId`, ref `Guest` | Yes      | Operational guest staying in the room.                                                                                   |
-| `room`          | `ObjectId`, ref `Room`  | Yes      | Room reserved for the stay.                                                                                              |
-| `checkInDate`   | `Date`                  | Yes      | Inclusive beginning of the stay.                                                                                         |
-| `checkOutDate`  | `Date`                  | Yes      | Exclusive end of the stay; must be later than `checkInDate`.                                                             |
-| `guestsCount`   | `Number`                | Yes      | Integer, minimum `1`, and no greater than the selected room's `capacity`.                                                |
-| `totalPrice`    | `Number`                | Yes      | Calculated by the server as stay nights multiplied by the room's nightly price. Never accept a client-calculated amount. |
-| `status`        | `String`                | No       | Enum: `confirmed`, `checked-in`, `checked-out`, `cancelled`; default `confirmed`.                                        |
-| `paymentStatus` | `String`                | No       | Enum: `unpaid`, `paid`, `refunded`; default `unpaid`.                                                                    |
-| `source`        | `String`                | Yes      | Enum: `online`, `reception`; assigned by the corresponding server-side flow.                                             |
-| `notes`         | `String`                | No       | Optional booking notes; apply normal input length and content validation.                                                |
+`guest` | `ObjectId`, ref `Guest` | Yes | Operational guest staying in the room. Set by the server-side booking flow.
 
-`totalPrice` uses the room's server-side `price` field as its
-`pricePerNight`. Compute the number of nights from the normalized stay dates;
-clients must not submit or override `totalPrice`, `status`, `paymentStatus`, or
-`source` during booking creation. If rates later become date-dependent, the
-pricing contract and persistence model must be extended rather than trusting a
-client-supplied price.
+`room` | `ObjectId`, ref `Room` | Yes | Room reserved for the stay. Set from the validated request.
+
+`checkInDate` | `Date` | Yes | Inclusive beginning of the stay.
+
+`checkOutDate` | `Date` | Yes | Exclusive end of the stay; must be later than `checkInDate`.
+
+`guestsCount` | `Number` | Yes | Integer, minimum `1`, and no greater than the selected room's `capacity`.
+
+`pricePerNight` | `Number` | Yes | Non-negative snapshot of the Room's current nightly price.
+
+`totalPrice` | `Number` | Yes | Calculated by the server as stay nights multiplied by `pricePerNight`.
+
+`status` | `String` | No | Enum: `confirmed`, `checked-in`, `checked-out`, `cancelled`; default `confirmed`.
+
+`paymentStatus` | `String` | No | Enum: `unpaid`, `paid`, `refunded`; default `unpaid`.
+
+`source` | `String` | Yes | Enum: `online`, `reception`; assigned by the corresponding server-side flow.
+
+`notes` | `String` | No | Optional trimmed booking notes.
+`totalPrice` uses the Room's server-side `price` field as its `pricePerNight`. The service computes the number of nights from the normalized stay dates. Clients must not submit or override `pricePerNight`, `totalPrice`, `status`, `paymentStatus`, or `source` during booking creation.
+
+If rates later become date-dependent, the pricing contract and persistence model must be extended rather than trusting a client-supplied price.
 
 ### Indexes
+The Booking schema declares the following non-unique indexes:
 
-Create indexes to support room lookups and date-range availability checks:
-
-```js
+```
 BookingSchema.index({ room: 1, checkInDate: 1, checkOutDate: 1 });
 BookingSchema.index({ room: 1, status: 1, checkInDate: 1, checkOutDate: 1 });
 BookingSchema.index({ guest: 1, createdAt: -1 });
 BookingSchema.index({ status: 1, checkInDate: 1 });
 ```
+The room/date indexes narrow candidate bookings for overlap checks; the guest index supports a guest's booking history, and the status/date index supports operational lists.
 
-The room/date indexes narrow candidate bookings for overlap checks; the guest
-index supports a guest's booking history, and the status/date index supports
-operational lists. MongoDB cannot express arbitrary interval exclusion with a
-standard unique index. Therefore, the indexes improve lookup performance but
-do not alone prevent concurrent overlapping reservations; booking writes must
-also use an appropriate concurrency control strategy.
+MongoDB cannot express arbitrary interval exclusion with a standard unique index. Therefore, the indexes improve lookup performance but do not alone prevent concurrent overlapping reservations. Booking writes also use a per-Room version-based conditional update inside a transaction.
+
+These are schema declarations; this document does not verify whether the indexes have been created in a particular MongoDB database.
 
 ## 3. API contract
+Base path: `/api/v1/bookings`.
 
-Base path: `/api/v1/bookings`. These endpoints are a proposed contract; no
-booking routes are currently mounted. Authentication uses the existing
-`verifyToken` conventions: a valid `Authorization: Bearer <token>` header, or
-the `token` cookie when the Authorization header is absent. Admin-only
-endpoints must use the existing `verifyTokenAndAdmin` authorization rule.
+The following table distinguishes active endpoints from planned functionality.
+
+Method and path | Access | Status
+
+`POST /api/v1/bookings/online` | Authenticated caller with a valid JWT | Implemented
+
+`POST /api/v1/bookings/reception` | Admin only | Implemented
+
+`GET /api/v1/bookings` | Admin only | Implemented
+
+`GET /api/v1/bookings/my-bookings` | Authenticated user | Implemented
+
+`GET /api/v1/bookings/:id` | Booking owner or Admin | Not implemented
+
+`PATCH /api/v1/bookings/:id/status` | Admin only | Not implemented
+
+`PATCH /api/v1/bookings/:id/cancel` | Booking owner or Admin | Not implemented
+Authentication follows the existing middleware conventions:
+
+- `verifyToken` accepts a valid `Authorization: Bearer <token>` header or the `token` cookie when the Authorization header is absent.
+- `verifyTokenAndAdmin` restricts access to Admin users.
+The online booking route uses `verifyToken`. It does not restrict the caller to a particular role. The controller obtains the User ID from `req.user.id`; the client does not choose the User or Guest association.
+
+The reception booking route and admin booking listing use `verifyTokenAndAdmin`.
+
 Success and error payloads follow the shared envelopes in [`api.md`](./api.md).
 
-| Method and path                     | Access                   | Purpose                                                                                  |
-| ----------------------------------- | ------------------------ | ---------------------------------------------------------------------------------------- |
-| `POST /api/v1/bookings/online`      | Authenticated `User`     | Create an online booking; resolve the guest with `ensureGuestForBookingService(userId)`. |
-| `POST /api/v1/bookings/reception`   | `Admin`                  | Create a walk-in or staff-assisted booking.                                              |
-| `GET /api/v1/bookings`              | `Admin`                  | List system bookings with pagination and filters.                                        |
-| `GET /api/v1/bookings/my-bookings`  | Authenticated `User`     | List bookings belonging to the logged-in user.                                           |
-| `GET /api/v1/bookings/:id`          | Booking owner or `Admin` | Return booking details with populated `room` and `guest`.                                |
-| `PATCH /api/v1/bookings/:id/status` | `Admin`                  | Apply an allowed booking lifecycle transition.                                           |
-| `PATCH /api/v1/bookings/:id/cancel` | Booking owner or `Admin` | Cancel a booking subject to cancellation and payment rules.                              |
-
-The User schema currently supports only `user` and `admin` roles. All
-reception and booking-management routes in this contract are therefore
-Admin-only; there is no separate receptionist role. Booking-owner access on
-the detail and cancellation endpoints requires a booking-specific ownership
-check: the existing `verifyTokenAndAuthorization` middleware compares the
-route's `:id` directly with the authenticated user's ID and is not sufficient
-for a booking ID. Use `verifyToken` plus a check that the booking's Guest is
-associated with the authenticated User, while still allowing Admin access.
-
 ### Booking creation
+The online request body contains booking choices, not identity or trusted financial/state fields.
 
-The online request body contains booking choices, not identity or trusted
-financial/state fields:
+Example:
 
-```json
+```
 {
-    "room": "66a1b2c3d4e5f67890123456",
-    "checkInDate": "2026-12-10",
-    "checkOutDate": "2026-12-13",
-    "guestsCount": 2,
-    "notes": "Late arrival"
+  "room": "66a1b2c3d4e5f67890123456",
+  "checkInDate": "2027-01-15",
+  "checkOutDate": "2027-01-18",
+  "guestsCount": 1,
+  "notes": "Late arrival"
 }
 ```
+The server derives `guest` from the authenticated User and sets `source` to `online`.
 
-The server derives `guest` from the authenticated user and sets `source` to
-`online`.
+The online Joi schema accepts only these fields:
 
-The reception request body may identify an eligible existing guest or provide
-guest details for a new walk-in profile:
+Field | Rule
 
-```json
+`room` | Required 24-character hexadecimal ObjectId string.
+
+`checkInDate` | Required exact `YYYY-MM-DD` string; must be a real calendar date.
+
+`checkOutDate` | Required exact `YYYY-MM-DD` string; must be a real calendar date later than check-in.
+
+`guestsCount` | Required integer, minimum `1`.
+
+`notes` | Optional trimmed string; an empty string is allowed.
+Unknown fields are rejected by Joi. The client cannot set `guest`, `source`, `status`, `paymentStatus`, `pricePerNight`, or `totalPrice`.
+
+Both date strings are parsed as UTC midnight after a calendar-date round-trip check. The service rejects a check-in date earlier than the current `Africa/Cairo` calendar date with `400 BAD_REQUEST`.
+
+Joi validates the online `room` value's hexadecimal format and length. A valid ObjectId that does not match a Room returns `404 NOT_FOUND`.
+
+The reception request body may identify an existing Guest or provide details for a new walk-in profile.
+
+Example with a new Guest:
+
+```
 {
-    "guest": "66a1b2c3d4e5f67890123457",
-    "room": "66a1b2c3d4e5f67890123456",
-    "checkInDate": "2026-12-10",
-    "checkOutDate": "2026-12-13",
-    "guestsCount": 2,
-    "notes": "Walk-in"
+  "guest": {
+    "firstName": "Sam",
+    "lastName": "Taylor",
+    "email": "sam.taylor@example.com",
+    "phone": "01012345678"
+  },
+  "room": "66a1b2c3d4e5f67890123456",
+  "checkInDate": "2027-01-15",
+  "checkOutDate": "2027-01-18",
+  "guestsCount": 1,
+  "notes": "Walk-in"
 }
 ```
+The reception schema accepts:
 
-In the reception flow, `guest` is required and has two forms:
+- `guest`: Required string Guest ID or object containing new Guest details.
+- `room`: Required string.
+- `checkInDate` and `checkOutDate`: The same exact date rules as online booking.
+- `guestsCount`: Required integer, minimum `1`.
+- `notes`: Optional trimmed string; an empty string is not accepted.
+For a new Guest object, `firstName` and `lastName` are required and at least one of `email` or `phone` must be supplied. A supplied phone must match the Guest create rule `01[0125]` followed by eight digits.
 
-- A string: the ID of an existing Guest profile.
-- An object: a new walk-in guest with `firstName`, `lastName`, and at least one of `email` or `phone` (following the Guest contract rules). The server creates the profile with `user: null`. Any other key inside the `guest` object, including `user`, is rejected with a `400 Bad Request`.
+When `guest` is a string, the service validates it as a MongoDB ObjectId and requires the referenced Guest to exist.
 
-Example of a new walk-in guest request body:
+Unlike the online route, the reception schema does not validate the `room` string's ObjectId format before Mongoose looks it up. A malformed value can therefore surface as a generic Mongoose cast error.
 
-```json
-{
-    "guest": {
-        "firstName": "Sam",
-        "lastName": "Taylor",
-        "email": "sam@example.com",
-        "phone": "01012345678"
-    },
-    "room": "66a1b2c3d4e5f67890123456",
-    "checkInDate": "2026-12-10",
-    "checkOutDate": "2026-12-13",
-    "guestsCount": 2,
-    "notes": "Walk-in"
-}
-```
+The request must not set the booking's `source`, `status`, `paymentStatus`, `pricePerNight`, or `totalPrice`, or set a Guest's `user` reference.
 
-The request must not set the booking's `totalPrice`, `status`,
-`paymentStatus`, or `source`, or set a guest's `user` reference.
-
-- `201 Created`: booking created and returned in the standard `data` envelope.
-- `400 Bad Request`: invalid IDs, malformed dates, or invalid field values.
-- `401 Unauthorized` / `403 Forbidden`: caller is unauthenticated or lacks the
-  required role.
-- `404 Not Found`: referenced room or guest does not exist.
-- `409 Conflict`: an active booking overlaps the requested interval or the
-  room is marked unavailable (`isAvailable: false`). These conditions must
-  have distinct internal error `code` values.
-- `422 Unprocessable Entity`: valid request that violates a fixed structural
-  rule, such as exceeding the room's capacity.
+The server sets the Booking source to `reception`. An inline Guest object is created in the same transaction as the Booking; a Guest ID reuses an existing record.
 
 ### List bookings
+`GET /api/v1/bookings` is restricted to Admin users.
 
-`GET /api/v1/bookings` is restricted to Admins. Support the existing
-pagination contract: `page` defaults to `1`, `limit` defaults to `20`, both
-must be positive integers, and `limit` is capped at `100`. Provide filters
-for `status`, `source`, `room`, `guest`, and a date range.
-Date-range list filters should use the same half-open interval semantics as
-availability checks. Return the standard list envelope:
+The endpoint supports pagination, filtering, and sorting.
 
-```json
+#### Query parameters
+
+Query parameter | Supported value
+
+`status` | One or more comma-separated values: `confirmed`, `checked-in`, `checked-out`, or `cancelled`.
+
+`source` | One or more comma-separated values: `online` or `reception`.
+
+`room` | A 24-character hexadecimal Room ObjectId.
+
+`guest` | A 24-character hexadecimal Guest ObjectId.
+
+`page` | Positive integer; defaults to `1`.
+
+`limit` | Positive integer; defaults to `20`; values above `100` are capped at `100`.
+
+`sort` | One or more comma-separated supported sort fields, optionally prefixed with `-` for descending order.
+Status and source filters accept comma-separated lists and compare against any listed value.
+
+The `room` and `guest` filters accept valid 24-character hexadecimal MongoDB ObjectIds. If the supplied ID is correctly formatted but does not exist in the database, the endpoint still succeeds and returns an empty `data` array with zero pagination totals. It does not verify that the referenced Room or Guest document exists before querying bookings.
+
+Invalid ObjectId formats return `400` with `VALIDATION_ERROR`.
+
+Date filtering is not implemented for this endpoint.
+
+#### Sorting
+The supported sort fields are:
+
+- `createdAt`
+- `checkInDate`
+- `checkOutDate`
+- `totalPrice`
+Prefix a field with `-` for descending order; omit the prefix for ascending order. Multiple fields can be comma-separated.
+
+The default sort is `-createdAt`, returning the newest bookings first.
+
+#### Examples
+List all bookings:
+
+```
+GET /api/v1/bookings
+Authorization: Bearer <admin-token>
+```
+Filter by multiple statuses:
+
+```
+GET /api/v1/bookings?status=confirmed,checked-in
+Authorization: Bearer <admin-token>
+```
+Filter by source and guest:
+
+```
+GET /api/v1/bookings?source=online&guest=66a1b2c3d4e5f67890123457
+Authorization: Bearer <admin-token>
+```
+Sort ascending by check-in date and paginate:
+
+```
+GET /api/v1/bookings?sort=checkInDate&page=2&limit=20
+Authorization: Bearer <admin-token>
+```
+For descending sort, prefix the field with `-`, for example `sort=-totalPrice`.
+
+#### Success response
+Successful requests return the standard response envelope with a `data` array and a `pagination` object.
+
+The `guest` and `room` fields are populated objects, not ObjectId strings.
+
+Example:
+
+```
 {
-    "data": [],
-    "pagination": {
-        "page": 1,
-        "limit": 20,
-        "total": 0,
-        "totalPages": 0
+  "data": [
+    {
+      "id": "66a1b2c3d4e5f67890123456",
+      "guest": {
+        "id": "66a1b2c3d4e5f67890123457",
+        "firstName": "Sam",
+        "phone": "01012345678"
+      },
+      "room": {
+        "id": "66a1b2c3d4e5f67890123458",
+        "roomNumber": 103,
+        "price": 150,
+        "isAvailable": true
+      },
+      "checkInDate": "2027-01-15T00:00:00.000Z",
+      "checkOutDate": "2027-01-18T00:00:00.000Z",
+      "guestsCount": 2,
+      "pricePerNight": 150,
+      "totalPrice": 450,
+      "status": "confirmed",
+      "paymentStatus": "unpaid",
+      "source": "online",
+      "notes": "Airport pickup requested",
+      "createdAt": "2026-12-09T00:37:49.766Z",
+      "updatedAt": "2026-12-09T00:37:49.766Z"
     }
+  ],
+  "pagination": {
+    "page": 1,
+    "limit": 20,
+    "total": 1,
+    "totalPages": 1
+  }
+}
+```
+The query populates Guest fields `firstName` and `phone`, and Room fields `roomNumber`, `price`, and `isAvailable`. The Booking JSON transformation exposes `id` and removes `_id` and `__v`.
+
+When no bookings match the filters, the endpoint returns an empty list:
+
+```
+{
+  "data": [],
+  "pagination": {
+    "page": 1,
+    "limit": 20,
+    "total": 0,
+    "totalPages": 0
+  }
 }
 ```
 
-Reject invalid pagination, IDs, statuses, and date ranges with `400 Bad
-Request`; do not accept MongoDB operators or raw query fragments as filter
-values.
+#### Validation and errors
 
-`GET /api/v1/bookings/my-bookings` returns only bookings associated with the
-authenticated user's `Guest` profile. Resolve that profile from the
-authenticated identity; never use a client-supplied user or guest ID to broaden
-the result set. If the user has not yet booked and has no guest profile, return
-an empty paginated list without creating a guest as a side effect. Use the
-existing pagination bounds and return the shared `{ data, pagination }` shape.
+- Invalid status or source values return `400` with `VALIDATION_ERROR`.
+- Invalid 24-character Room or Guest ObjectIds return `400` with `VALIDATION_ERROR`.
+- `page` and `limit` must be positive integers; otherwise the endpoint returns `400` with `VALIDATION_ERROR`.
+- Unsupported sort fields return `400` with `VALIDATION_ERROR`.
+- Missing or invalid JWTs return `401` with `UNAUTHORIZED`.
+- Authenticated non-admin users return `403` with `FORBIDDEN`.
+
+### My bookings
+`GET /api/v1/bookings/my-bookings` is an authenticated-user endpoint.
+
+It returns only bookings associated with the authenticated user's Guest profile. The user cannot provide another User ID or Guest ID to broaden the result set.
+
+If the authenticated User does not have an associated Guest profile, the endpoint returns an empty list rather than creating a Guest as a side effect.
+
+The endpoint uses the shared response envelope. Its access is not restricted to Admin users.
 
 ### Booking detail
+`GET /api/v1/bookings/:id` is planned functionality and is not currently implemented.
 
-`GET /api/v1/bookings/:id` returns a booking in `data` with populated room and
-guest details. A non-admin owner is authorized only when the booking's guest is
-the profile linked to the authenticated user. Return `400 Bad Request` for an
-invalid ObjectId, `404 Not Found` for a missing booking, and `403 Forbidden`
-when the booking exists but the caller is not its owner or an admin. Do not
-expose unrelated guest personal data to unauthorized users.
+The intended contract is to return a booking with populated Room and Guest details. A non-admin owner should be authorized only when the booking's Guest is associated with the authenticated User.
+
+The existing `verifyTokenAndAuthorization` middleware compares the route's `:id` directly with the authenticated User ID and is not sufficient for a Booking ID. A future implementation must use `verifyToken` plus a booking-specific ownership check, while still allowing Admin access.
 
 ### Status and cancellation
+The following endpoints are planned and are not currently implemented:
 
-`PATCH /api/v1/bookings/:id/status` accepts a validated `status` value and
-applies only legal lifecycle transitions. At minimum, disallow transitions out
-of `cancelled` and allow a booking to move to `checked-in` only when
-`today >= checkInDate && today < checkOutDate`, with all dates evaluated as
-hotel-local dates in `Africa/Cairo`. The service must validate the current
-state and requested transition rather than allowing arbitrary status
-assignment.
+- `PATCH /api/v1/bookings/:id/status`
+- `PATCH /api/v1/bookings/:id/cancel`
+A future status endpoint must validate legal lifecycle transitions rather than allowing arbitrary status assignment. At minimum, it should disallow transitions out of `cancelled` and allow a booking to move to `checked-in` only when:
 
-`PATCH /api/v1/bookings/:id/cancel` is an owner/admin action. The service must
-verify ownership, reject cancellation when the booking is already checked in,
-checked out, or cancelled, and apply the configured cancellation/payment
-policy. If money has already been collected and the applicable policy requires
-a refund, update `paymentStatus` to `refunded` only after the refund succeeds;
-do not report a successful refund based solely on changing the booking record.
-Return the updated booking in `data` on success and `409 Conflict` for a
-booking state that cannot be cancelled.
+```
+today >= checkInDate && today < checkOutDate
+```
+All dates must be evaluated as hotel-local dates in `Africa/Cairo`.
+
+A future cancellation endpoint must verify ownership for non-admin callers, reject cancellation when the booking is already checked in, checked out, or cancelled, and apply the configured cancellation/payment policy.
+
+If money has already been collected and the applicable policy requires a refund, `paymentStatus` must be changed to `refunded` only after the refund succeeds. A successful refund must not be reported solely by changing the Booking record.
 
 ## 4. Core business logic and validations
 
 ### Date-range overlap prevention
+Each stay is represented as a half-open interval:
 
-Represent each stay as a half-open interval: `[checkInDate, checkOutDate)`.
+`[checkInDate, checkOutDate)`
+
 This permits a guest to check out on the same date another booking checks in.
-After normalizing and validating the requested dates, find conflicting
-bookings for the selected room with:
 
-```js
+After normalizing and validating the requested dates, the service searches for a Booking with the same Room and a status other than `cancelled`, using:
+
+```
 {
   room: roomId,
-  status: { $nin: ['cancelled'] },
+  status: { $ne: "cancelled" },
   checkInDate: { $lt: requestedCheckOutDate },
   checkOutDate: { $gt: requestedCheckInDate }
 }
 ```
+An existing Booking overlaps exactly when its check-in is before the requested check-out and its check-out is after the requested check-in.
 
-An existing booking overlaps exactly when its check-in is before the requested
-check-out and its check-out is after the requested check-in. Exclude cancelled
-bookings because they release inventory immediately. Every booking is created
-with an initial status of `confirmed`; `confirmed`, `checked-in`, and
-`checked-out` are active statuses that hold room inventory. Reject the new
-booking with a `409 Conflict` if any matching active booking exists. If the
-room is marked unavailable (`isAvailable: false`), also return `409 Conflict`,
-using a distinct internal error `code` for that condition.
+Every status other than `cancelled` participates in the query, including `confirmed`, `checked-in`, and `checked-out`. The application currently creates new bookings as `confirmed`; no active endpoint changes a Booking's status.
 
-The availability check and insert must be protected against simultaneous
-requests for the same room and overlapping dates. Use a transaction together
-with a serialization/locking strategy appropriate to the deployment, or an
-equivalent reservation mechanism; a transaction by itself does not necessarily
-prevent two concurrent interval queries from both observing no conflict.
+The service rejects a new booking when an overlapping Booking exists.
+
+The availability check and insert are protected against simultaneous requests for the same Room by a transaction and a per-Room conditional version update. A transaction by itself does not necessarily prevent two concurrent interval queries from both observing no conflict.
 
 ### Server-side pricing
+The service loads the selected Room from the database and calculates:
 
-Load the selected room from the database and calculate:
-
-```text
-nights = (checkOutDate - checkInDate) / one calendar day
+```
+nights = (checkOutDate - checkInDate) / 86,400,000
 totalPrice = nights * room.price
 ```
+The service stores the Room's current nightly price in `pricePerNight` as a snapshot and calculates `totalPrice` on the server.
 
-Dates must be normalized consistently (for example, to hotel-local stay dates
-or UTC date boundaries) so daylight-saving changes do not produce fractional
-or incorrect nights. Require a positive whole number of nights. Ignore or
-reject any client-supplied price, `totalPrice`, or payment state. Persist the
-calculated amount when the booking is created.
+Both accepted date values are UTC midnight and check-out must be later than check-in, so the current calculation yields a positive whole number of nights.
 
 ### Room status and capacity
+Before creating a Booking, the service loads the Room and verifies:
 
-Before creating a booking, load the room and verify that it exists, that
-`isAvailable` is `true`, and that `guestsCount` is a positive integer no greater
-than the room's current `capacity`. A room marked unavailable must not be
-booked even if no date-overlapping booking is found; return `409 Conflict`
-with its own error `code`. Exceeding capacity is a fixed structural rule and
-returns `422 Unprocessable Entity`. Check both room status and date-range
-occupancy; neither check replaces the other.
+- The Room exists.
+- `isAvailable` is `true`.
+- `guestsCount` is a positive integer.
+- `guestsCount` does not exceed the Room's current `capacity`.
+A missing Room returns `404 NOT_FOUND`.
 
-Also validate that both dates are valid, `checkOutDate` is later than
-`checkInDate`, referenced ObjectIds are well-formed, and the resolved guest
-exists. Return clear validation or conflict errors using the shared API error
-envelope. Never trust client-supplied ownership, booking source, status,
-payment status, room capacity, room availability, or price.
+A Room marked unavailable returns `409 CONFLICT`.
 
-- **Past-date rule:** `checkInDate` must be today or later. "Today" is evaluated in the hotel's timezone (`Africa/Cairo`), not the server's or UTC. A past `checkInDate` must be rejected with a `400 Bad Request` error.
+Exceeding the Room capacity currently returns `400 BAD_REQUEST`, not `422`.
+
+The `room.isAvailable` field is checked but is not changed by booking creation. The version increment does not mark the Room unavailable. Date-specific occupancy is checked from existing Booking records.
+
+### Past-date rule
+`checkInDate` must be today or later. "Today" is evaluated in the hotel's timezone, `Africa/Cairo`, not the server's or UTC.
+
+A past `checkInDate` is rejected with `400 BAD_REQUEST`.
+
+The date utility computes the current Cairo date each time the service checks a booking. A running process therefore does not retain yesterday's date after midnight.
+
+Both accepted date strings are parsed as UTC midnight after a calendar-date round-trip check. Stored dates and overlap comparisons use JavaScript `Date` values parsed from UTC-midnight strings.
+
+## 5. Room availability and concurrent requests
+The Room schema declares `bookingVersion` as a Number with default `0` and `select: false`.
+
+Both booking flows explicitly select `bookingVersion` and perform a compare-and-increment update inside the transaction.
+
+The current version condition is:
+
+```
+const versionCondition =
+  room.bookingVersion === 0 ? { $in: [0, null] } : room.bookingVersion;
+
+const versionFilter = {
+  _id: room._id,
+  bookingVersion: versionCondition,
+  isAvailable: true
+};
+```
+When the loaded version is `0`, the filter matches a stored `0` or a missing or null version. Otherwise, it matches the exact loaded version.
+
+The service passes `versionFilter` to `findOneAndUpdate`, which increments `bookingVersion`.
+
+If the update returns no Room, the service throws `409 CONFLICT` with the message:
+
+`Room availability has changed. Please try again.`
+
+The version is updated transactionally, so a later error in the same transaction does not commit that increment.
+
+The version is per Room: requests targeting the same Room contend on its versioned document; different Rooms do not share this version check and can run concurrently unless they contend on another shared resource. For example, simultaneous first bookings by the same User can contend on the unique Guest association.
+
+The service has no custom retry loop or retry count. Transaction retries and uncertain commit retries are delegated to the MongoDB driver's `withTransaction()` implementation.
+
+Application-level conflicts, such as the explicit version-update error or an overlap error, are thrown as `AppError`s and are not retried by application code.
+
+MongoDB transactions require a transaction-capable deployment, such as a replica set or `mongos`. The connection code does not configure a transaction fallback.
+
+If an existing Room document lacks a stored `bookingVersion`, the zero-version filter accepts that missing value and increments it on a successful booking. Rooms inserted through the current Mongoose seeder receive the schema default unless defaults are bypassed.
+
+## 6. Booking fields, pricing, and payment
+The Mongoose Booking schema contains:
+
+Field | Behavior
+
+`guest` | Required ObjectId reference to Guest. Set by the server-side flow.
+
+`room` | Required ObjectId reference to Room. Set from the request after validation.
+
+`checkInDate`, `checkOutDate` | Required Dates; check-out must be later than check-in.
+
+`guestsCount` | Required integer, minimum `1`.
+
+`pricePerNight` | Required, non-negative snapshot of the Room's current `price`.
+
+`totalPrice` | Required, non-negative server calculation: nights multiplied by `pricePerNight`.
+
+`status` | Enum `confirmed`, `checked-in`, `checked-out`, `cancelled`; defaults to `confirmed`.
+
+`paymentStatus` | Enum `unpaid`, `paid`, `refunded`; defaults to `unpaid`.
+
+`source` | Required enum `online` or `reception`; set from the route used.
+
+`notes` | Optional trimmed string.
+The schema also enables Mongoose `createdAt` and `updatedAt` timestamps.
+
+The client cannot submit or override the Booking's source, status, payment status, or prices.
+
+The Guest is selected by the online flow or supplied as a Guest ID/new Guest details to the reception flow.
+
+No payment processor or payment/status management endpoint is implemented. New bookings retain the schema defaults `confirmed` and `unpaid`.
+
+The schema declares these non-unique indexes:
+
+```
+{ room: 1, checkInDate: 1, checkOutDate: 1 }
+{ room: 1, status: 1, checkInDate: 1, checkOutDate: 1 }
+{ guest: 1, createdAt: -1 }
+{ status: 1, checkInDate: 1 }
+```
+These are schema declarations; this documentation does not verify whether the indexes have been created in a particular MongoDB database.
+
+## 7. Responses and errors
+
+### Booking creation responses
+On successful online or reception booking creation, the controller returns `201 Created` through the standard `{ "data": ... }` response envelope.
+
+The Booking JSON transform exposes `id` and removes `_id` and `__v`.
+
+The creation response does not populate Room or Guest. Therefore, `room` and `guest` are returned as ObjectId values.
+
+The response includes the created Booking's IDs, dates, guest count, price snapshot, total, status, payment status, source, timestamps, and `notes` when present.
+
+Example:
+
+```
+{
+  "data": {
+    "id": "66a1b2c3d4e5f67890123456",
+    "guest": "66a1b2c3d4e5f67890123457",
+    "room": "66a1b2c3d4e5f67890123458",
+    "checkInDate": "2027-01-15T00:00:00.000Z",
+    "checkOutDate": "2027-01-18T00:00:00.000Z",
+    "guestsCount": 1,
+    "pricePerNight": 100,
+    "totalPrice": 300,
+    "status": "confirmed",
+    "paymentStatus": "unpaid",
+    "source": "online",
+    "createdAt": "2026-11-23T12:00:00.000Z",
+    "updatedAt": "2026-11-23T12:00:00.000Z"
+  }
+}
+```
+
+### Admin listing response
+`GET /api/v1/bookings` returns a populated list. The `guest` and `room` properties are objects because the query populates both references.
+
+The query selects Guest fields `firstName` and `phone`, and Room fields `roomNumber`, `price`, and `isAvailable`.
+
+Example response shape:
+
+```
+{
+  "data": [
+    {
+      "id": "66a1b2c3d4e5f67890123456",
+      "guest": {
+        "id": "66a1b2c3d4e5f67890123457",
+        "firstName": "Sam",
+        "phone": "01012345678"
+      },
+      "room": {
+        "id": "66a1b2c3d4e5f67890123458",
+        "roomNumber": 103,
+        "price": 150,
+        "isAvailable": true
+      },
+      "checkInDate": "2027-01-15T00:00:00.000Z",
+      "checkOutDate": "2027-01-18T00:00:00.000Z",
+      "guestsCount": 2,
+      "pricePerNight": 150,
+      "totalPrice": 450,
+      "status": "confirmed",
+      "paymentStatus": "unpaid",
+      "source": "online",
+      "createdAt": "2026-12-09T00:37:49.766Z",
+      "updatedAt": "2026-12-09T00:37:49.766Z"
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "limit": 20,
+    "total": 1,
+    "totalPages": 1
+  }
+}
+```
+
+### Known error handling
+
+HTTP status | Error code | Current cases
+
+`400` | `VALIDATION_ERROR` | Joi body/query validation errors; response includes field details where available.
+
+`400` | `BAD_REQUEST` | Past check-in, excess room capacity, missing/blank User names for online Guest creation, or malformed reception Guest ID.
+
+`401` | `UNAUTHORIZED` | Missing or invalid JWT.
+
+`403` | `FORBIDDEN` | Authenticated non-admin calls the reception route or admin-only listing route.
+
+`404` | `NOT_FOUND` | Room or authenticated User does not exist, or the reception Guest ID has no matching Guest.
+
+`409` | `CONFLICT` | Room is unavailable, the versioned Room update matches no document, or a non-cancelled Booking overlaps.
+
+`409` | `DUPLICATE_KEY` | MongoDB duplicate-key error, such as a conflicting Guest unique value.
+
+`500` | Generic/underlying error code | Unhandled cast, validation, transaction, or database errors. These are not mapped to booking-specific codes.
+Errors use:
+
+```
+{
+  "error": {
+    "code": "ERROR_CODE",
+    "message": "Error message",
+    "details": []
+  }
+}
+```
+The shared error handler returns a generic message for errors without an application status/value and maps MongoDB duplicate-key errors to `DUPLICATE_KEY`.
+
+## 8. Implementation boundaries and caveats
+
+- Online and reception booking creation are implemented.
+- Admin booking listing with filtering, sorting, and pagination is implemented.
+- The authenticated user's booking history endpoint is implemented.
+- Booking detail, status update, and cancellation endpoints are not implemented.
+- Date filtering is not implemented for the Admin booking listing endpoint.
+- A valid-format Room or Guest ObjectId that does not exist can still return an empty result from the Admin listing endpoint; the listing service does not perform a separate existence check.
+- Online booking validates `room` as a 24-character hexadecimal string before lookup; reception booking only requires a string, so a malformed value can surface as a generic Mongoose cast error.
+- `bookingVersion` provides a per-Room conditional write inside the transaction; no separate interval-exclusion index or application retry loop is implemented.
+- The service calculates the current `Africa/Cairo` date when it checks each booking, so a running process does not retain yesterday's date after midnight.
+- MongoDB transaction support depends on the database deployment; there is no non-transaction fallback.
+- The schema declares indexes, but their existence in a particular database is not verified by this document.

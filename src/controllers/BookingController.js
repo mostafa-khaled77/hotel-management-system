@@ -4,6 +4,7 @@ const {
     createOnlineBookingService,
     createReceptionBookingService,
     getUserBookingsServices,
+    getAllBookingsServices,
 } = require('../services/booking.service');
 
 /**
@@ -46,8 +47,21 @@ const getUserBookings = asyncHandler(async (req, res) => {
     res.success(bookingList, StatusCodes.OK, pagination);
 });
 
+/**
+ * @desc  Get All Bookings
+ * @route /api/v1/bookings/
+ * @method GET
+ * @access private(only Admins)
+ */
+const getAllBookings = asyncHandler(async (req, res) => {
+    const query = req.query;
+    const { bookingList, pagination } = await getAllBookingsServices(query);
+    res.success(bookingList, StatusCodes.OK, pagination);
+});
+
 module.exports = {
     createOnlineBooking,
     createReceptionBooking,
     getUserBookings,
+    getAllBookings,
 };

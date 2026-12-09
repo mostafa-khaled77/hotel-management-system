@@ -3,6 +3,7 @@ const {
     validateOnlineBooking,
     Booking,
     validateReceptionBooking,
+    validateGetAllBookingsQueries,
 } = require('../models/booking.model');
 const AppError = require('../utils/AppError');
 const validationError = require('../utils/validationError');
@@ -17,7 +18,12 @@ const mongoose = require('mongoose');
 const todayInHotel = require('../utils/date.utils');
 const { Guest } = require('../models/guest.model');
 const getPagination = require('../utils/pagination');
-const { BOOKINGS_GUEST_SORT } = require('../constants/bookingSort');
+const {
+    BOOKINGS_GUEST_SORT,
+    BOOKING_SORT,
+} = require('../constants/bookingSort');
+const bookingFilter = require('../utils/bookingFilter');
+const getSort = require('../utils/sort');
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 const createBookingCore = async ({ value, source, resolveGuest }) => {
@@ -168,7 +174,8 @@ const getUserBookingsServices = async (userId, query) => {
             Booking.find(filter)
                 .sort(BOOKINGS_GUEST_SORT.DEFAULT)
                 .skip(skip)
-                .limit(limit),
+                .limit(limit)
+                .populate('room'),
             Booking.countDocuments(filter),
         ]);
     }
@@ -184,8 +191,41 @@ const getUserBookingsServices = async (userId, query) => {
     };
 };
 
+const getAllBookingsServices = async (query) => {
+    const { error, value } = validateGetAllBookingsQueries(query);
+    if (error) {
+        throw validationError(error);
+    }
+    const { page, limit, skip } = getPagination(value);
+    const filter = bookingFilter(value);
+    const sortBy = getSort(
+        value.sort,
+        BOOKING_SORT.ALLOWED_FIELDS,
+        BOOKING_SORT.DEFAULT,
+    );
+
+    const [bookingList, total] = await Promise.all([
+        Booking.find(filter)
+            .sort(sortBy)
+            .skip(skip)
+            .limit(limit)
+            .populate('guest', 'firstName phone')
+            .populate('room', 'roomNumber price isAvailable'),
+        Booking.countDocuments(filter),
+    ]);
+    return {
+        bookingList,
+        pagination: {
+            page,
+            limit,
+            total,
+            totalPages: Math.ceil(total / limit),
+        },
+    };
+};
 module.exports = {
     createOnlineBookingService,
     createReceptionBookingService,
     getUserBookingsServices,
+    getAllBookingsServices,
 };
