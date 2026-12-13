@@ -2,7 +2,7 @@ const { default: mongoose } = require('mongoose');
 const { STATUS, SOURCE, PAYMENT_STATUS } = require('../constants/status');
 const { toJSONPlugin } = require('../config/toJSON.plugin');
 const Joi = require('joi');
-const { validateCreateGuest } = require('./guest.model');
+const { createGuestSchema } = require('./guest.model');
 
 const BookingSchema = new mongoose.Schema(
     {
@@ -122,23 +122,15 @@ function validateOnlineBooking(obj) {
 // Validate Reception Booking
 function validateReceptionBooking(obj) {
     const schema = Joi.object({
-        guest: Joi.alternatives()
-            .try(
-                Joi.string(),
-                Joi.object().custom((value, helpers) => {
-                    const { error } = validateCreateGuest(value);
-                    if (error) {
-                        return helpers.error('any.custom');
-                    }
-                    return value;
-                }),
-            )
-            .required(),
-        room: Joi.string().required(),
+        guest: Joi.when(Joi.string(), {
+            then: Joi.string().hex().length(24).required(),
+            otherwise: createGuestSchema.required(),
+        }),
+        room: Joi.string().hex().length(24).required(),
         checkInDate: dateOnly.required(),
         checkOutDate: dateOnly.required(),
         guestsCount: Joi.number().integer().min(1).required(),
-        notes: Joi.string().trim().optional(),
+        notes: Joi.string().trim().allow('').optional(),
     })
         .custom(validateBookingDates)
         .messages({
@@ -174,7 +166,10 @@ function validateGetAllBookingsQueries(value) {
                 }
                 return value;
             })
-            .optional(),
+            .optional()
+            .messages({
+                'any.invalid': `Status must be one of: ${Object.values(STATUS).join(', ')}.`,
+            }),
         source: Joi.string()
             .custom((value, helpers) => {
                 const sources = value.split(',').map((source) => source.trim());
@@ -187,7 +182,10 @@ function validateGetAllBookingsQueries(value) {
                 }
                 return value;
             })
-            .optional(),
+            .optional()
+            .messages({
+                'any.invalid': `Source must be one of: ${Object.values(SOURCE).join(', ')}.`,
+            }),
         room: Joi.string().hex().length(24).optional(),
         guest: Joi.string().hex().length(24).optional(),
         page: Joi.string().optional(),

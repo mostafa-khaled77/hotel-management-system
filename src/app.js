@@ -5,13 +5,14 @@ const logger = require('./middlewares/logger');
 const cookieParser = require('cookie-parser');
 require('./config/passport');
 const cors = require('cors');
+const corsOptions = require('./config/cors');
 
 // Init App
 const app = express();
 
 // Apply MiddleWares
 app.use(express.json());
-app.use(cors());
+app.use(cors(corsOptions));
 app.use(cookieParser());
 app.use(logger);
 app.use(successResponse);

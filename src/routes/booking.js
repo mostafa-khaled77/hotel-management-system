@@ -9,7 +9,7 @@ const {
     createReceptionBooking,
     getUserBookings,
     getAllBookings,
-} = require('../controllers/BookingController');
+} = require('../controllers/bookingController');
 
 router.post('/online', verifyToken, createOnlineBooking);
 router.post('/reception', verifyTokenAndAdmin, createReceptionBooking);

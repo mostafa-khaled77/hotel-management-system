@@ -157,7 +157,7 @@ const createReceptionBookingService = async (bookingData) => {
     });
 };
 
-const getUserBookingsServices = async (userId, query) => {
+const getUserBookingsService = async (userId, query) => {
     const guest = await Guest.findOne({ user: userId });
 
     const { page, limit, skip } = getPagination(query);
@@ -191,7 +191,7 @@ const getUserBookingsServices = async (userId, query) => {
     };
 };
 
-const getAllBookingsServices = async (query) => {
+const getAllBookingsService = async (query) => {
     const { error, value } = validateGetAllBookingsQueries(query);
     if (error) {
         throw validationError(error);
@@ -209,7 +209,7 @@ const getAllBookingsServices = async (query) => {
             .sort(sortBy)
             .skip(skip)
             .limit(limit)
-            .populate('guest', 'firstName phone')
+            .populate('guest', 'firstName lastName email phone')
             .populate('room', 'roomNumber price isAvailable'),
         Booking.countDocuments(filter),
     ]);
@@ -226,6 +226,6 @@ const getAllBookingsServices = async (query) => {
 module.exports = {
     createOnlineBookingService,
     createReceptionBookingService,
-    getUserBookingsServices,
-    getAllBookingsServices,
+    getUserBookingsService,
+    getAllBookingsService,
 };

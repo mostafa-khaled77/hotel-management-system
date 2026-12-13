@@ -3,8 +3,8 @@ const { StatusCodes } = require('http-status-codes');
 const {
     createOnlineBookingService,
     createReceptionBookingService,
-    getUserBookingsServices,
-    getAllBookingsServices,
+    getUserBookingsService,
+    getAllBookingsService,
 } = require('../services/booking.service');
 
 /**
@@ -40,7 +40,7 @@ const createReceptionBooking = asyncHandler(async (req, res) => {
 const getUserBookings = asyncHandler(async (req, res) => {
     const userId = req.user.id;
     const query = req.query;
-    const { bookingList, pagination } = await getUserBookingsServices(
+    const { bookingList, pagination } = await getUserBookingsService(
         userId,
         query,
     );
@@ -55,7 +55,7 @@ const getUserBookings = asyncHandler(async (req, res) => {
  */
 const getAllBookings = asyncHandler(async (req, res) => {
     const query = req.query;
-    const { bookingList, pagination } = await getAllBookingsServices(query);
+    const { bookingList, pagination } = await getAllBookingsService(query);
     res.success(bookingList, StatusCodes.OK, pagination);
 });
 

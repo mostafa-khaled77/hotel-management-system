@@ -3,7 +3,7 @@ const AppError = require('./AppError');
 const ERROR_CODES = require('../constants/errorCodes');
 
 const validationError = (error) => {
-    const details = error.details.map((d) => ({
+    const details = error.details((d) => ({
         field: d.path.join('.'),
         message: d.message,
     }));
