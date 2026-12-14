@@ -167,14 +167,14 @@ Example with a new Guest:
 The reception schema accepts:
 
 - `guest`: Required 24-character hexadecimal Guest ID string or object containing new Guest details.
-- `room`: Required string.
+- `room`: Required 24-character hexadecimal ObjectId string.
 - `checkInDate` and `checkOutDate`: The same exact date rules as online booking.
 - `guestsCount`: Required integer, minimum `1`; Joi's default conversion may also accept a numeric string.
 - `notes`: Optional trimmed string; an empty string is accepted. For a new Guest object, `firstName` and `lastName` are required and at least one of `email` or `phone` must be present. A supplied phone must match `01[0125]` followed by eight digits, or be an empty string or `null`.
 
 When `guest` is a well-formed ID string, the service requires the referenced Guest to exist. An invalid Guest ID string is rejected by Joi, but currently reaches the `500` validation-error behavior described above; the service's own `400 BAD_REQUEST` invalid-ID branch is not normally reached through this validated route.
 
-Unlike the online route, the reception schema only requires `room` to be a string and does not validate its ObjectId format before Mongoose looks it up. A malformed value can therefore surface as a generic `500` Mongoose cast error.
+Like the online route, the reception Joi schema validates the Room ID's hexadecimal format and 24-character length before lookup. A malformed Room ID fails Joi validation and, because of the shared validation-error caveat above, currently returns `500 INTERNAL_SERVER_ERROR` rather than a Mongoose cast error. A well-formed ID that does not match a Room returns `404 NOT_FOUND`.
 
 The request must not set the booking's `source`, `status`, `paymentStatus`, `pricePerNight`, or `totalPrice`, or set a Guest's `user` reference. Joi rejects unknown fields, but those validation failures currently return `500` as described above.
 
@@ -193,7 +193,7 @@ The endpoint supports pagination, filtering, and sorting.
 | `status` | One or more comma-separated values: `confirmed`, `checked-in`, `checked-out`, or `cancelled`. |
 | `source` | One or more comma-separated values: `online` or `reception`. |
 | `room` | A 24-character hexadecimal Room ObjectId. |
-| `guest` | A 24-character hexadecimal Guest ObjectId. |
+| `guest` | A 24-character hexadecimal Guest ObjectId. Filters bookings associated with the specified Guest. |
 | `page` | Positive integer; defaults to `1`. |
 | `limit` | Positive integer; defaults to `20`; values above `100` are capped at `100`. |
 | `sort` | One or more comma-separated supported sort fields, optionally prefixed with `-` for descending order. |
@@ -202,9 +202,12 @@ Status and source filters accept comma-separated lists and compare against any l
 
 The `room` and `guest` filters accept valid 24-character hexadecimal MongoDB ObjectIds. If the supplied ID is correctly formatted but does not exist in the database, the endpoint still succeeds and returns an empty `data` array with zero pagination totals. It does not verify that the referenced Room or Guest document exists before querying bookings.
 
+The `guest` filter allows Admin users to retrieve bookings associated with a specific Guest profile. It expects a Guest ObjectId, not a User ObjectId. It does not resolve a User ID to its associated Guest profile.
+
 Invalid ObjectId formats fail Joi validation and currently return `500 INTERNAL_SERVER_ERROR` because of the shared validation-error caveat above.
 
 Date filtering is not implemented for this endpoint.
+
 
 #### Sorting
 
@@ -235,19 +238,23 @@ GET /api/v1/bookings?status=confirmed,checked-in
 Authorization: Bearer <admin-token>
 ```
 
-Filter by source and guest:
+
+Filter by source and a specific Guest:
 
 ```http
 GET /api/v1/bookings?source=online&guest=66a1b2c3d4e5f67890123457
 Authorization: Bearer <admin-token>
 ```
 
-Sort ascending by check-in date and paginate:
+This returns only online bookings associated with the specified Guest profile.
+
+To retrieve all bookings associated with a specific Guest, omit the `source` parameter:
 
 ```http
-GET /api/v1/bookings?sort=checkInDate&page=2&limit=20
+GET /api/v1/bookings?guest=66a1b2c3d4e5f67890123457
 Authorization: Bearer <admin-token>
 ```
+
 
 For descending sort, prefix the field with `-`, for example `sort=-totalPrice`.
 
@@ -615,7 +622,7 @@ Example response shape:
 | `404` | `NOT_FOUND` | Room or authenticated User does not exist, or a well-formed reception Guest ID has no matching Guest. |
 | `409` | `CONFLICT` | Room is unavailable, the versioned Room update matches no document, or a non-cancelled Booking overlaps. |
 | `409` | `DUPLICATE_KEY` | MongoDB duplicate-key error, such as a conflicting Guest unique value. |
-| `500` | `INTERNAL_SERVER_ERROR` or underlying error code | Joi schema failures currently become `INTERNAL_SERVER_ERROR` because of the shared validation-error caveat. Other unhandled errors, including malformed reception Room IDs, can expose their underlying error code (for example, `CastError`) with a generic message. |
+| `500` | `INTERNAL_SERVER_ERROR` or underlying error code | Joi schema failures currently become `INTERNAL_SERVER_ERROR` because of the shared validation-error caveat. Other unhandled errors may use their underlying `code` or `errorCode` when present. Malformed reception Room IDs fail Joi validation before Mongoose lookup and therefore follow the same generic 500 validation-error path. |
 
 Errors use:
 
@@ -639,7 +646,7 @@ The shared error handler returns a generic message for errors without an applica
 - Booking detail, status update, and cancellation endpoints are not implemented.
 - Date filtering is not implemented for the Admin booking listing endpoint.
 - A valid-format Room or Guest ObjectId that does not exist can still return an empty result from the Admin listing endpoint; the listing service does not perform a separate existence check.
-- Online booking validates `room` as a 24-character hexadecimal string before lookup; reception booking only requires a string, so a malformed value can surface as a generic Mongoose cast error.
+- Online and reception booking validate `room` as a 24-character hexadecimal ObjectId string before lookup. Malformed values fail Joi validation and currently return generic `500 INTERNAL_SERVER_ERROR` because of the shared validation-error caveat; valid-format IDs that do not match a Room return `404 NOT_FOUND`.
 - `bookingVersion` provides a per-Room conditional write inside the transaction; no separate interval-exclusion index or application retry loop is implemented.
 - The service calculates the current `Africa/Cairo` date when it checks each booking, so a running process does not retain yesterday's date after midnight.
 - MongoDB transaction support depends on the database deployment; there is no non-transaction fallback.
