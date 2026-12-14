@@ -4,6 +4,7 @@ const {
     Booking,
     validateReceptionBooking,
     validateGetAllBookingsQueries,
+    validateBookingStatusUpdate,
 } = require('../models/booking.model');
 const AppError = require('../utils/AppError');
 const validationError = require('../utils/validationError');
@@ -24,6 +25,7 @@ const {
 } = require('../constants/bookingSort');
 const bookingFilter = require('../utils/bookingFilter');
 const getSort = require('../utils/sort');
+const { ROLES } = require('../constants/roles');
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 const createBookingCore = async ({ value, source, resolveGuest }) => {
@@ -223,9 +225,101 @@ const getAllBookingsService = async (query) => {
         },
     };
 };
+
+const updateBookingStatusService = async (bookingId, bookingData) => {
+    const { error, value } = validateBookingStatusUpdate(bookingData);
+    if (error) {
+        throw validationError(error);
+    }
+    const booking = await Booking.findById(bookingId);
+    if (!booking) {
+        throw new AppError(
+            StatusCodes.NOT_FOUND,
+            ERROR_CODES.NOT_FOUND,
+            'Booking Not Found',
+        );
+    }
+    const isValidTransition =
+        (booking.status === STATUS.CONFIRMED &&
+            value.status === STATUS.CHECKED_IN) ||
+        (booking.status === STATUS.CHECKED_IN &&
+            value.status === STATUS.CHECKED_OUT);
+
+    if (!isValidTransition) {
+        throw new AppError(
+            StatusCodes.CONFLICT,
+            ERROR_CODES.CONFLICT,
+            `cannot change booking status from ${booking.status} to ${value.status}`,
+        );
+    }
+    const updateBooking = await Booking.findOneAndUpdate(
+        {
+            _id: bookingId,
+            status: booking.status,
+        },
+        { $set: { status: value.status } },
+        { returnDocument: 'after', runValidators: true },
+    );
+    if (!updateBooking) {
+        throw new AppError(
+            StatusCodes.CONFLICT,
+            ERROR_CODES.CONFLICT,
+            'Booking status has changed , please try again',
+        );
+    }
+
+    return updateBooking;
+};
+
+const cancelBookingService = async (bookingId, user) => {
+    const booking = await Booking.findById(bookingId).populate('guest');
+    if (!booking) {
+        throw new AppError(
+            StatusCodes.NOT_FOUND,
+            ERROR_CODES.NOT_FOUND,
+            'Booking is not found',
+        );
+    }
+
+    const isAdmin = user.role === ROLES.ADMIN;
+    const isOwner = booking.guest.user?.toString() === user.id;
+    if (!isAdmin && !isOwner) {
+        throw new AppError(
+            StatusCodes.FORBIDDEN,
+            ERROR_CODES.FORBIDDEN,
+            "You're not allowed",
+        );
+    }
+
+    const isValidTransition =
+        booking.status === STATUS.CONFIRMED ||
+        booking.status === STATUS.CHECKED_IN;
+
+    if (!isValidTransition) {
+        throw new AppError(
+            StatusCodes.CONFLICT,
+            ERROR_CODES.INVALID_BOOKING_STATUS,
+            'This booking cannot be cancelled',
+        );
+    }
+
+    const cancelledBooking = await Booking.findOneAndUpdate(
+        { _id: bookingId, status: booking.status },
+        { $set: { status: STATUS.CANCELLED } },
+        { returnDocument: 'after', runValidators: true },
+    );
+    if (!cancelledBooking) {
+        (StatusCodes.CONFLICT,
+            ERROR_CODES.CONFLICT,
+            'Booking status has changed. Please try again.');
+    }
+    return cancelledBooking;
+};
 module.exports = {
     createOnlineBookingService,
     createReceptionBookingService,
     getUserBookingsService,
     getAllBookingsService,
+    updateBookingStatusService,
+    cancelBookingService,
 };

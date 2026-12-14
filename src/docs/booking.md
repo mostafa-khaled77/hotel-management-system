@@ -95,20 +95,26 @@ The following table shows which endpoints currently exist. The code does not est
 | `POST /api/v1/bookings/reception` | Admin only | Implemented |
 | `GET /api/v1/bookings` | Admin only | Implemented |
 | `GET /api/v1/bookings/my-bookings` | Authenticated user | Implemented |
-| `GET /api/v1/bookings/:id` | Not verifiable; no route exists | Not implemented |
-| `PATCH /api/v1/bookings/:id/status` | Not verifiable; no route exists | Not implemented |
-| `PATCH /api/v1/bookings/:id/cancel` | Not verifiable; no route exists | Not implemented |
+| `GET /api/v1/bookings/:id` | Not implemented | Not implemented |
+| `PATCH /api/v1/bookings/:id/status` | Admin only | Implemented |
+| `PATCH /api/v1/bookings/:id/cancel` | Booking owner or Admin | Implemented |
 
 Authentication follows the existing middleware conventions:
 
 - `verifyToken` accepts a valid `Authorization: Bearer <token>` header or the `token` cookie when the Authorization header is absent.
-- `verifyTokenAndAdmin` restricts access to Admin users. The online booking route uses `verifyToken`. It does not restrict the caller to a particular role. The controller obtains the User ID from `req.user.id`; the client does not choose the User or Guest association.
+- `verifyTokenAndAdmin` restricts access to Admin users.
 
-The reception booking route and admin booking listing use `verifyTokenAndAdmin`.
+The online booking route uses `verifyToken`. It does not restrict the caller to a particular role. The controller obtains the User ID from `req.user.id`; the client does not choose the User or Guest association.
+
+The reception booking route, admin booking listing, and booking status update route use `verifyTokenAndAdmin`.
+
+The cancellation route uses `verifyToken` because both authenticated booking owners and Admin users can cancel bookings. The service enforces resource-level authorization:
+- A regular user can cancel only a booking associated with their Guest profile.
+- An Admin can cancel any booking, including online and reception bookings.
 
 Success and error payloads follow the shared envelopes in [`api.md`](./api.md).
 
-**Current validation-error caveat:** Joi schema failures in this module are passed to the shared `validationError` utility. That utility currently calls the Joi error's `details` array as though it were a function, causing a `TypeError`; the error handler consequently returns `500 INTERNAL_SERVER_ERROR` with the generic message and empty details instead of the expected `400 VALIDATION_ERROR`. This affects invalid creation bodies and invalid filter queries. Pagination and sort errors are raised separately as `AppError`s and do return `400 VALIDATION_ERROR`.
+**Current validation-error caveat:** Joi schema failures in this module are passed to the shared `validationError` utility. That utility currently calls the Joi error's `details` array as though it were a function, causing a `TypeError`; the error handler consequently returns `500 INTERNAL_SERVER_ERROR` with the generic message and empty details instead of the expected `400 VALIDATION_ERROR`. This affects invalid creation bodies, invalid filter queries, and invalid booking status-update bodies. Pagination and sort errors are raised separately as `AppError`s and do return `400 VALIDATION_ERROR`.
 
 ### Booking creation
 
@@ -387,12 +393,42 @@ Example response shape (the populated Room contains its default selected fields;
 
 ### Status and cancellation
 
-The following endpoints are not currently implemented; whether they are planned cannot be verified from the code:
+Both endpoints are implemented.
 
-- `PATCH /api/v1/bookings/:id/status`
-- `PATCH /api/v1/bookings/:id/cancel`
+#### Update booking status
 
-The Booking model exports a Joi validator for a status body, but no current route or service uses it. No lifecycle transition rules, cancellation policy, or refund behavior are implemented or otherwise verifiable from the current code.
+`PATCH /api/v1/bookings/:id/status` is restricted to Admin users.
+
+The request body is validated using `validateBookingStatusUpdate`.
+
+The service allows only these transitions:
+
+- `confirmed` → `checked-in`
+- `checked-in` → `checked-out`
+
+Any other transition returns `409 CONFLICT`.
+
+The update uses a conditional atomic operation based on the booking's current status. If the status changes concurrently, the service returns `409 CONFLICT`.
+
+#### Cancel booking
+
+`PATCH /api/v1/bookings/:id/cancel` accepts authenticated booking owners and Admin users.
+
+The service allows cancellation only from:
+- `confirmed` → `cancelled`
+- `checked-in` → `cancelled`
+
+A regular user can cancel only their own booking. Ownership is determined through the relationship:
+
+`Booking.guest` → `Guest.user` → authenticated User.
+
+Admins can cancel any booking regardless of its source or owner.
+
+Cancellation is a status update, not a document deletion. The booking remains stored with `status: cancelled`.
+
+Cancelled bookings are excluded from date-overlap checks, allowing the room to be booked again for the same dates, provided the room itself is operationally available.
+
+Attempting to cancel an already cancelled or checked-out booking returns `409 INVALID_BOOKING_STATUS`.
 
 ## 4. Core business logic and validations
 
@@ -417,7 +453,7 @@ After normalizing and validating the requested dates, the service searches for a
 
 An existing Booking overlaps exactly when its check-in is before the requested check-out and its check-out is after the requested check-in.
 
-Every status other than `cancelled` participates in the query, including `confirmed`, `checked-in`, and `checked-out`. The application currently creates new bookings as `confirmed`; no active endpoint changes a Booking's status.
+Every status other than `cancelled` participates in the query, including `confirmed`, `checked-in`, and `checked-out`. The application creates new bookings as `confirmed`. The Admin-only status endpoint supports the documented transitions from `confirmed` to `checked-in` and from `checked-in` to `checked-out`. The cancellation endpoint also supports cancellation from `confirmed` or `checked-in`.
 
 The service rejects a new booking when an overlapping Booking exists.
 
@@ -517,7 +553,7 @@ The client cannot submit or override the Booking's source, status, payment statu
 
 The Guest is selected by the online flow or supplied as a Guest ID/new Guest details to the reception flow.
 
-No payment processor or payment/status management endpoint is implemented. New bookings retain the schema defaults `confirmed` and `unpaid`.
+No payment processor or payment-status management endpoint is implemented. New bookings retain the schema defaults `confirmed` and `unpaid`.
 
 The schema declares these non-unique indexes:
 
@@ -618,10 +654,10 @@ Example response shape:
 | `400` | `VALIDATION_ERROR` | Invalid `page`/`limit` values and unsupported sort fields. These are raised outside Joi validation and include field details. |
 | `400` | `BAD_REQUEST` | Past check-in, excess room capacity, or missing/blank User names for online Guest creation. |
 | `401` | `UNAUTHORIZED` | Missing or invalid JWT. |
-| `403` | `FORBIDDEN` | Authenticated non-admin calls the reception route or admin-only listing route. |
-| `404` | `NOT_FOUND` | Room or authenticated User does not exist, or a well-formed reception Guest ID has no matching Guest. |
-| `409` | `CONFLICT` | Room is unavailable, the versioned Room update matches no document, or a non-cancelled Booking overlaps. |
-| `409` | `DUPLICATE_KEY` | MongoDB duplicate-key error, such as a conflicting Guest unique value. |
+| `403` | `FORBIDDEN` | An authenticated non-admin calls an Admin-only route (reception booking, admin listing, or booking status update), or a regular user attempts to cancel a booking that does not belong to them. |
+| `404` | `NOT_FOUND` | The requested Booking, Room, or authenticated User does not exist, or a well-formed reception Guest ID has no matching Guest. |
+| `409` | `CONFLICT` | An invalid booking status transition is requested, a concurrent booking status change prevents the conditional update from succeeding, the Room is unavailable, the versioned Room update matches no document, or a non-cancelled Booking overlaps. |
+| `409` | `INVALID_BOOKING_STATUS` | An already cancelled or checked-out booking is requested to be cancelled. |
 | `500` | `INTERNAL_SERVER_ERROR` or underlying error code | Joi schema failures currently become `INTERNAL_SERVER_ERROR` because of the shared validation-error caveat. Other unhandled errors may use their underlying `code` or `errorCode` when present. Malformed reception Room IDs fail Joi validation before Mongoose lookup and therefore follow the same generic 500 validation-error path. |
 
 Errors use:
@@ -643,7 +679,8 @@ The shared error handler returns a generic message for errors without an applica
 - Online and reception booking creation are implemented.
 - Admin booking listing with filtering, sorting, and pagination is implemented.
 - The authenticated user's booking history endpoint is implemented.
-- Booking detail, status update, and cancellation endpoints are not implemented.
+- Booking detail retrieval (`GET /api/v1/bookings/:id`) is not implemented.
+- Booking status updates and cancellation are implemented with explicit lifecycle transition rules and authorization checks.
 - Date filtering is not implemented for the Admin booking listing endpoint.
 - A valid-format Room or Guest ObjectId that does not exist can still return an empty result from the Admin listing endpoint; the listing service does not perform a separate existence check.
 - Online and reception booking validate `room` as a 24-character hexadecimal ObjectId string before lookup. Malformed values fail Joi validation and currently return generic `500 INTERNAL_SERVER_ERROR` because of the shared validation-error caveat; valid-format IDs that do not match a Room return `404 NOT_FOUND`.

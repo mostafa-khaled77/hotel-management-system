@@ -143,7 +143,7 @@ function validateReceptionBooking(obj) {
 function validateBookingStatusUpdate(obj) {
     const schema = Joi.object({
         status: Joi.string()
-            .valid(...Object.values(STATUS))
+            .valid(STATUS.CHECKED_IN, STATUS.CHECKED_OUT)
             .required(),
     });
     return schema.validate(obj, { abortEarly: false });
