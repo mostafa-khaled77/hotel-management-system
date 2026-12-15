@@ -1,0 +1,1330 @@
+{
+  "info": {
+    "_postman_id": "ab57759e-c816-4571-bad5-8cd180b43a81",
+    "name": "Hotel Management System API",
+    "description": "# Hotel Management System API\n\nREST API for managing hotel rooms, guests, user accounts and bookings, with Google OAuth sign-in. All endpoints are under `{{baseUrl}}/api/v1`.\n\n## Resource groups\n\n- **Auth** (3 endpoints): Google OAuth sign-in flow and failure response.\n    \n- **Rooms** (5 endpoints): public room browsing; admin room management.\n    \n- **Guests** (5 endpoints): admin guest management.\n    \n- **Users** (6 endpoints): current-user profile; admin user management.\n    \n- **Bookings** (6 endpoints): online and reception bookings, listing, status changes, cancellation.\n    \n\n## Authentication\n\n- Protected requests inherit Bearer authentication from this collection, using the `{{token}}` environment variable.\n    \n- The JWT is issued by the Google OAuth flow as an HTTP-only cookie named `token`. It is not returned in the JSON body. Copy it into the `token` environment variable (or let Postman keep the cookie) to call protected endpoints.\n    \n- Requests marked \"No Auth\" (the Auth folder, List Rooms, Get Room by ID) do not send the Bearer token.\n    \n- Roles named in the endpoint docs are `admin` and `user` (the two values accepted by Update User Role). Authorization rules are documented only where the collection states them.\n    \n\n## Variables\n\nEnvironment variables used: `baseUrl`, `token`, `roomId`, `guestId`, `userId`, `bookingId`, `checkInDate`, `checkOutDate`. Several requests save returned ids (`roomId`, `guestId`, `userId`, `bookingId`) via test scripts, and the booking requests' pre-request scripts set `checkInDate` and `checkOutDate`.\n\n## Conventions\n\n- Success responses wrap the payload in a `data` property. Lists also include `pagination` with `page`, `limit`, `total`, `totalPages`.\n    \n- Pagination: `page` defaults to 1; `limit` defaults to 20 and is capped at 100 where documented.\n    \n- Ids are MongoDB ObjectIds. A malformed id returns 400 `INVALID_ID`; a well-formed id with no match returns 404 `NOT_FOUND` (documented on the id-based lookups noted in each endpoint).\n    \n- Error envelope: the only error body verified in this collection is `{ \"error\": { \"code\": \"UNAUTHORIZED\", \"details\": ... } }` (HTTP 401, Google Login Failed). Other error status codes are listed only where stated; anything else is marked \"not verified\".\n    \n- No saved response examples exist in this collection, so the response examples in each endpoint list only fields asserted by the collection's tests.\n    \n\n## Original notes\n\nPostman collection for the implemented Hotel Management System API. Protected requests inherit {{bearer_token_0b1z}} using {{token}}. Google OAuth is interactive; successful callback responses set an HTTP-only token cookie and do not include the JWT in JSON.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_exporter_id": "49595502"
+  },
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Start Google OAuth",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "text/html"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/google",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "google"
+              ]
+            },
+            "description": "## Purpose\n\nBegins the interactive Google OAuth sign-in flow.\n\n## Request\n\n- **Method / URL:** `GET {{baseUrl}}/api/v1/auth/google`\n    \n- **Authentication:** None (No Auth).\n    \n- **Roles:** Not applicable (public).\n    \n- **Path / query parameters:** None documented.\n    \n- **Headers:** `Accept: text/html`.\n    \n- **Body:** None.\n    \n\n## Successful response\n\nA redirect to Google (scopes: profile and email). No JSON body and no JWT is returned. Exact redirect status code: not verified in the collection.\n\n## Errors\n\nNot documented in the collection (not verified).\n\n## Notes\n\nComplete this flow in a browser with the configured Google OAuth client and callback URL; Postman alone cannot finish it.\n\n**Original notes:** Starts the interactive Google OAuth flow with profile and email scopes. This request redirects to Google; complete it in a browser using the configured Google OAuth client and callback URL. It does not return an API JSON response or a JWT."
+          },
+          "response": []
+        },
+        {
+          "name": "Google OAuth Callback",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Successful OAuth callback returns 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('OAuth callback returns user data without a token field', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body).to.have.property('data');",
+                  "  pm.expect(body.data).to.have.property('message', 'Logged in successfully');",
+                  "  pm.expect(body.data).to.have.property('user');",
+                  "  pm.expect(body.data.user).to.have.property('id');",
+                  "  pm.expect(body.data).not.to.have.property('token');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/google/callback",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "google",
+                "callback"
+              ]
+            },
+            "description": "## Purpose\nOAuth callback that Google invokes after the user authorizes. It signs the user in.\n\n## Request\n- **Method / URL:** `GET {{baseUrl}}/api/v1/auth/google/callback`\n- **Authentication:** None (No Auth).\n- **Roles:** Not applicable (public).\n- **Path parameters:** None.\n- **Query parameters:** Supplied by Google (e.g. authorization code). Specific names are not listed in the collection (not verified).\n- **Headers:** `Accept: application/json`.\n- **Body:** None.\n\n## Successful response (200)\n```json\n{\n  \"data\": {\n    \"message\": \"Logged in successfully\",\n    \"user\": { \"id\": \"<user id>\" }\n  }\n}\n```\nOnly `data.message` and `data.user.id` are verified by the collection's tests; other `user` fields are not verified. The body has no `token` field. The JWT is set in an HTTP-only cookie named `token`.\n\n## Errors\nNot documented for this request (not verified). A failed or cancelled login is reported by the Google Login Failed endpoint (401).\n\n## Notes\nNot independently testable without a valid Google OAuth response. To call protected endpoints, keep the cookie for the host or copy its value into the `token` environment variable.\n\n**Original notes:** Google invokes this callback after interactive authorization and supplies OAuth callback parameters. It is not independently testable without a valid Google OAuth response. On success it returns 200 with data.message and data.user and sets the JWT in an HTTP-only cookie named token; the JSON body does not contain the JWT. Postman can retain the cookie for the matching host, or the token value can be securely copied into the token environment variable for Bearer auth."
+          },
+          "response": []
+        },
+        {
+          "name": "Google Login Failed",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401', function () { pm.response.to.have.status(401); });",
+                  "pm.test('Error envelope is present', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body).to.have.property('error');",
+                  "  pm.expect(body.error).to.have.property('code', 'UNAUTHORIZED');",
+                  "  pm.expect(body.error).to.have.property('details');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login-failed",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login-failed"
+              ]
+            },
+            "description": "## Purpose\nFailure target for Google authentication. It always reports an authentication error; it is not a login endpoint.\n\n## Request\n- **Method / URL:** `GET {{baseUrl}}/api/v1/auth/login-failed`\n- **Authentication:** None (No Auth).\n- **Roles:** Not applicable (public).\n- **Path / query parameters:** None.\n- **Headers:** `Accept: application/json`.\n- **Body:** None.\n\n## Response (401)\n```json\n{\n  \"error\": {\n    \"code\": \"UNAUTHORIZED\",\n    \"details\": \"<value not specified in collection>\"\n  }\n}\n```\n`error.code` is `UNAUTHORIZED` and `error.details` is present; the type and content of `details`, and any `message` field, are not verified.\n\n## Errors\nThe 401 above is the normal response of this endpoint. Other statuses: not verified.\n\n**Original notes:** Returns the standard 401 UNAUTHORIZED error used when Google authentication fails or is cancelled. This is an error endpoint, not a login endpoint."
+          },
+          "response": []
+        }
+      ],
+      "description": "Google OAuth sign-in flow. These endpoints use No Auth. The flow is interactive and must be completed in a browser. A successful callback sets the JWT in an HTTP-only cookie named `token` (it is not in the JSON body). Copy that value into the `token` environment variable to call protected endpoints. Contains 3 endpoints."
+    },
+    {
+      "name": "Rooms",
+      "item": [
+        {
+          "name": "List Rooms",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('List and pagination structure', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.data).to.be.an('array');",
+                  "  pm.expect(body.pagination).to.be.an('object');",
+                  "  pm.expect(body.pagination).to.have.all.keys('page', 'limit', 'total', 'totalPages');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms?page=1&limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "## Purpose\nLists hotel rooms with pagination.\n\n## Request\n- **Method / URL:** `GET {{baseUrl}}/api/v1/rooms?page=1&limit=20`\n- **Authentication:** None (public).\n- **Roles:** Not applicable.\n- **Path parameters:** None.\n- **Query parameters:**\n  - `page` (integer, optional, default 1)\n  - `limit` (integer, optional, default 20, max 100)\n- **Headers:** `Accept: application/json`.\n- **Body:** None.\n\n## Successful response (200)\n```json\n{\n  \"data\": [ { \"id\": \"<room id>\" } ],\n  \"pagination\": { \"page\": 1, \"limit\": 20, \"total\": 0, \"totalPages\": 0 }\n}\n```\n`pagination` has exactly the keys `page`, `limit`, `total`, `totalPages`. Room fields beyond `id` are not asserted here; see Create Room for the fields a room has on creation. Values shown are placeholders.\n\n## Errors\nNot documented in the collection (not verified).\n\n## Notes\nSorted by `roomNumber` ascending. No filtering or client-selected sorting is implemented.\n\n**Original notes:** Public paginated room list, sorted by roomNumber ascending. page defaults to 1; limit defaults to 20 and is capped at 100. No filtering or client-selected sorting is implemented. Returns 200 with data array and pagination object."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Room by ID",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Room data object is present', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.data).to.be.an('object');",
+                  "  pm.expect(body.data).to.have.property('id');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{roomId}}"
+              ]
+            },
+            "description": "## Purpose\nReturns a single room.\n\n## Request\n- **Method / URL:** `GET {{baseUrl}}/api/v1/rooms/{{roomId}}`\n- **Authentication:** None (public).\n- **Roles:** Not applicable.\n- **Path parameters:** `roomId` (string, MongoDB ObjectId, required) - the room id.\n- **Query parameters:** None.\n- **Headers:** `Accept: application/json`.\n- **Body:** None.\n\n## Successful response (200)\n```json\n{ \"data\": { \"id\": \"<room id>\" } }\n```\nOnly `data.id` is asserted; other room fields are not verified here.\n\n## Errors\n- **400** `INVALID_ID` - malformed ObjectId.\n- **404** `NOT_FOUND` - valid id, no matching room.\n\n## Notes\nSet `roomId` to a real room id (Create Room saves it automatically).\n\n**Original notes:** Publicly returns one room in the data envelope. Set roomId to a real room id. A malformed ObjectId returns 400 INVALID_ID; a valid id with no matching room returns 404 NOT_FOUND."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Room",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', function () { pm.response.to.have.status(201); });",
+                  "pm.test('Created room data object is present', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.data).to.be.an('object');",
+                  "  pm.expect(body.data).to.have.property('id');",
+                  "});",
+                  "var responseBody = pm.response.json();",
+                  "if (responseBody && responseBody.data && responseBody.data.id) { pm.environment.set('roomId', responseBody.data.id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"roomType\": \"Single\",\n  \"roomNumber\": 105,\n  \"price\": 90,\n  \"capacity\": 1,\n  \"floor\": 1,\n  \"description\": \"Quiet room\",\n  \"isAvailable\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms"
+              ]
+            },
+            "description": "## Purpose\nCreates a new room.\n\n## Request\n- **Method / URL:** `POST {{baseUrl}}/api/v1/rooms`\n- **Authentication:** Bearer token (inherited from the collection, `{{token}}`).\n- **Roles:** Admin only.\n- **Path / query parameters:** None.\n- **Headers:** `Accept: application/json`, `Content-Type: application/json`.\n- **Body fields:**\n\n| Field | Type | Required | Rule |\n|---|---|---|---|\n| roomType | string | Yes | `Single` or `Double` |\n| roomNumber | integer | Yes | Positive, unique |\n| price | number | Yes | Non-negative |\n| capacity | integer | Yes | Positive |\n| description | string | Yes | - |\n| floor | integer | No | - |\n| isAvailable | boolean | No | - |\n\nExample:\n```json\n{\n  \"roomType\": \"Single\",\n  \"roomNumber\": 105,\n  \"price\": 90,\n  \"capacity\": 1,\n  \"floor\": 1,\n  \"description\": \"Quiet room\",\n  \"isAvailable\": true\n}\n```\n\n## Successful response (201)\n```json\n{ \"data\": { \"id\": \"<new room id>\" } }\n```\nThe created room is returned in `data`; only `id` is asserted, other fields are not verified.\n\n## Errors\nSpecific codes are not documented in the collection (not verified). Missing/invalid token, non-admin caller, validation failure and duplicate `roomNumber` are expected failure cases, but their status codes are not verified.\n\n## Notes\nOn success the test script stores `data.id` in the `roomId` environment variable.\n\n**Original notes:** Admin-only room creation. roomType must be Single or Double; roomNumber is a unique positive integer; price is non-negative; capacity is a positive integer; description is required; floor is an optional integer; isAvailable is optional. Success is 201 with the created room in data. On success, stores data.id in roomId."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Room",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Updated room data object is present', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.data).to.be.an('object');",
+                  "  pm.expect(body.data).to.have.property('id');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"price\": 95,\n  \"isAvailable\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{roomId}}"
+              ]
+            },
+            "description": "## Purpose\nPartially updates a room.\n\n## Request\n- **Method / URL:** `PATCH {{baseUrl}}/api/v1/rooms/{{roomId}}`\n- **Authentication:** Bearer token (inherited, `{{token}}`).\n- **Roles:** Admin only.\n- **Path parameters:** `roomId` (string, ObjectId, required).\n- **Query parameters:** None.\n- **Headers:** `Accept: application/json`, `Content-Type: application/json`.\n- **Body fields (at least one required):**\n\n| Field | Type | Rule |\n|---|---|---|\n| roomType | string | `Single` or `Double` |\n| roomNumber | integer | Positive |\n| price | number | >= 0 |\n| capacity | integer | Positive |\n| floor | integer | - |\n| description | string | - |\n| isAvailable | boolean | - |\n\nExample:\n```json\n{ \"price\": 95, \"isAvailable\": true }\n```\n\n## Successful response (200)\n```json\n{ \"data\": { \"id\": \"<room id>\" } }\n```\nThe updated room is in `data`; only `id` is asserted.\n\n## Errors\nNot documented in the collection (not verified). Invalid-id (400 `INVALID_ID`) and not-found (404 `NOT_FOUND`) behaviour is stated for Get Room by ID only; it is not verified for this endpoint.\n\n**Original notes:** Admin-only partial room update. Provide at least one of roomType (Single or Double), roomNumber (positive integer), price (>= 0), capacity (positive integer), floor (integer), description (string), or isAvailable (boolean). Requires a valid roomId."
+          },
+          "response": []
+        },
+        {
+          "name": "Delete Room",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 204', function () { pm.response.to.have.status(204); });",
+                  "pm.test('DELETE response body is empty', function () { pm.expect(pm.response.text()).to.eql(''); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{roomId}}"
+              ]
+            },
+            "description": "## Purpose\nDeletes a room.\n\n## Request\n- **Method / URL:** `DELETE {{baseUrl}}/api/v1/rooms/{{roomId}}`\n- **Authentication:** Bearer token (inherited, `{{token}}`).\n- **Roles:** Admin only.\n- **Path parameters:** `roomId` (string, ObjectId, required).\n- **Query parameters:** None.\n- **Headers:** `Accept: application/json`.\n- **Body:** None.\n\n## Successful response (204)\nNo response body.\n\n## Errors\nNot documented in the collection (not verified).\n\n## Notes\nBookings that reference the room are neither checked nor cascaded.\n\n**Original notes:** Admin-only room deletion. Uses roomId and returns HTTP 204 with no response body. The API does not check or cascade bookings that reference this room."
+          },
+          "response": []
+        }
+      ],
+      "description": "Hotel room catalogue. Listing and fetching rooms are public (No Auth). Creating, updating and deleting rooms are admin-only. Room types are `Single` or `Double`. Contains 5 endpoints. Create Room saves the new room id to `roomId`, which the other room and booking requests use."
+    },
+    {
+      "name": "Guests",
+      "item": [
+        {
+          "name": "List Guests",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Guest list and pagination structure', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.data).to.be.an('array');",
+                  "  pm.expect(body.pagination).to.be.an('object');",
+                  "  pm.expect(body.pagination).to.have.all.keys('page', 'limit', 'total', 'totalPages');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/guests?search=sam&page=1&limit=20&sort=-createdAt",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "guests"
+              ],
+              "query": [
+                {
+                  "key": "search",
+                  "value": "sam"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                },
+                {
+                  "key": "sort",
+                  "value": "-createdAt"
+                }
+              ]
+            },
+            "description": "## Purpose\nSearches and lists guests with pagination.\n\n## Request\n- **Method / URL:** `GET {{baseUrl}}/api/v1/guests?search=sam&page=1&limit=20&sort=-createdAt`\n- **Authentication:** Bearer token (inherited, `{{token}}`).\n- **Roles:** Admin only.\n- **Path parameters:** None.\n- **Query parameters:**\n  - `search` (string, optional) - case-insensitive regular-expression match on firstName, lastName, email or phone. Regex characters are not escaped.\n  - `page` (integer, default 1)\n  - `limit` (integer, default 20, max 100)\n  - `sort` (string, optional) - `firstName`, `lastName` or `createdAt`; prefix `-` for descending. Default: lastName, then firstName.\n- **Headers:** `Accept: application/json`.\n- **Body:** None.\n\n## Successful response (200)\n```json\n{\n  \"data\": [ { \"id\": \"<guest id>\" } ],\n  \"pagination\": { \"page\": 1, \"limit\": 20, \"total\": 0, \"totalPages\": 0 }\n}\n```\nGuest fields known from creation: firstName, lastName, email, phone; the exact list output shape is not verified. Values are placeholders.\n\n## Errors\nNot documented in the collection (not verified).\n\n**Original notes:** Admin-only paginated guest search. search is a case-insensitive regular-expression match against firstName, lastName, email, or phone; regex characters are not escaped. page defaults to 1, limit to 20 and max 100. sort supports firstName, lastName, or createdAt, with - for descending; default is lastName then firstName."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Guest",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', function () { pm.response.to.have.status(201); });",
+                  "pm.test('Created guest data object is present', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.data).to.be.an('object');",
+                  "  pm.expect(body.data).to.have.property('id');",
+                  "});",
+                  "var responseBody = pm.response.json();",
+                  "if (responseBody && responseBody.data && responseBody.data.id) { pm.environment.set('guestId', responseBody.data.id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Sam\",\n  \"lastName\": \"Taylor\",\n  \"email\": \"sam.taylor@example.com\",\n  \"phone\": \"01012345678\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/guests",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "guests"
+              ]
+            },
+            "description": "## Purpose\nCreates a guest record.\n\n## Request\n- **Method / URL:** `POST {{baseUrl}}/api/v1/guests`\n- **Authentication:** Bearer token (inherited, `{{token}}`).\n- **Roles:** Admin only.\n- **Path / query parameters:** None.\n- **Headers:** `Accept: application/json`, `Content-Type: application/json`.\n- **Body fields:**\n\n| Field | Type | Required | Rule |\n|---|---|---|---|\n| firstName | string | Yes | - |\n| lastName | string | Yes | - |\n| email | string | One of email/phone | Valid email; must be unique |\n| phone | string | One of email/phone | If nonempty, `01[0125]` followed by 8 digits |\n\nExample:\n```json\n{\n  \"firstName\": \"Sam\",\n  \"lastName\": \"Taylor\",\n  \"email\": \"sam.taylor@example.com\",\n  \"phone\": \"01012345678\"\n}\n```\n\n## Successful response (201)\n```json\n{ \"data\": { \"id\": \"<new guest id>\" } }\n```\nOnly `id` is asserted; other fields are not verified.\n\n## Errors\n- **409** - duplicate email.\n- Other statuses (validation, auth, role): not verified.\n\n## Notes\nOn success the test script stores `data.id` in `guestId`.\n\n**Original notes:** Admin-only guest creation. firstName and lastName are required; at least one of email or phone must be supplied. email must be valid; on create, a nonempty phone must match 01[0125] followed by eight digits. A duplicate email returns 409. On success, stores data.id in guestId."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Guest by ID",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Guest data object is present', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.data).to.be.an('object');",
+                  "  pm.expect(body.data).to.have.property('id');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/guests/{{guestId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "guests",
+                "{{guestId}}"
+              ]
+            },
+            "description": "## Purpose\nReturns one guest.\n\n## Request\n- **Method / URL:** `GET {{baseUrl}}/api/v1/guests/{{guestId}}`\n- **Authentication:** Bearer token (inherited, `{{token}}`).\n- **Roles:** Admin only.\n- **Path parameters:** `guestId` (string, ObjectId, required).\n- **Query parameters:** None.\n- **Headers:** `Accept: application/json`.\n- **Body:** None.\n\n## Successful response (200)\n```json\n{ \"data\": { \"id\": \"<guest id>\" } }\n```\nOnly `id` is asserted; other fields are not verified.\n\n## Errors\n- **400** `INVALID_ID` - malformed ObjectId.\n- **404** `NOT_FOUND` - valid id, no matching guest.\n\n**Original notes:** Admin-only guest lookup. Set guestId to a real guest id. Malformed ObjectIds return 400 INVALID_ID; valid IDs without a matching guest return 404 NOT_FOUND."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Guest",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Updated guest data object is present', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.data).to.be.an('object');",
+                  "  pm.expect(body.data).to.have.property('id');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"01012345679\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/guests/{{guestId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "guests",
+                "{{guestId}}"
+              ]
+            },
+            "description": "## Purpose\nPartially updates a guest.\n\n## Request\n- **Method / URL:** `PATCH {{baseUrl}}/api/v1/guests/{{guestId}}`\n- **Authentication:** Bearer token (inherited, `{{token}}`).\n- **Roles:** Admin only.\n- **Path parameters:** `guestId` (string, ObjectId, required).\n- **Query parameters:** None.\n- **Headers:** `Accept: application/json`, `Content-Type: application/json`.\n- **Body fields (at least one required):** `firstName` (string), `lastName` (string), `email` (string), `phone` (string).\n\nExample:\n```json\n{ \"phone\": \"01012345679\" }\n```\n\n## Successful response (200)\n```json\n{ \"data\": { \"id\": \"<guest id>\" } }\n```\nOnly `id` is asserted; other fields are not verified.\n\n## Errors\nNot documented in the collection (not verified).\n\n## Notes\nUnlike Create Guest, the update validation does not enforce the Egyptian phone pattern.\n\n**Original notes:** Admin-only partial guest update. Supply at least one of firstName, lastName, email, or phone. Unlike guest creation, the update Joi schema does not enforce the Egyptian phone-number pattern. Requires guestId."
+          },
+          "response": []
+        },
+        {
+          "name": "Delete Guest",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 204', function () { pm.response.to.have.status(204); });",
+                  "pm.test('DELETE response body is empty', function () { pm.expect(pm.response.text()).to.eql(''); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/guests/{{guestId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "guests",
+                "{{guestId}}"
+              ]
+            },
+            "description": "## Purpose\nDeletes a guest.\n\n## Request\n- **Method / URL:** `DELETE {{baseUrl}}/api/v1/guests/{{guestId}}`\n- **Authentication:** Bearer token (inherited, `{{token}}`).\n- **Roles:** Admin only.\n- **Path parameters:** `guestId` (string, ObjectId, required).\n- **Query parameters:** None.\n- **Headers:** `Accept: application/json`.\n- **Body:** None.\n\n## Successful response (204)\nNo response body.\n\n## Errors\nNot documented in the collection (not verified).\n\n## Notes\nBookings that reference the guest are neither checked nor cascaded.\n\n**Original notes:** Admin-only guest deletion. Uses guestId and returns HTTP 204 with no response body. The API does not check or cascade bookings that reference this guest."
+          },
+          "response": []
+        }
+      ],
+      "description": "Admin-only guest records: search/list, create, fetch, partially update and delete. A guest needs a first name, a last name, and at least one of email or phone. Contains 5 endpoints. Create Guest saves the new guest id to `guestId`. Deleting a guest does not check or cascade bookings that reference it."
+    },
+    {
+      "name": "Users",
+      "item": [
+        {
+          "name": "Get Current User",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Current user data object is present', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.data).to.be.an('object');",
+                  "  pm.expect(body.data).to.have.property('id');",
+                  "});",
+                  "var responseBody = pm.response.json();",
+                  "if (responseBody && responseBody.data && responseBody.data.id) { pm.environment.set('userId', responseBody.data.id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "me"
+              ]
+            },
+            "description": "## Purpose\nReturns the authenticated user's own account.\n\n## Request\n- **Method / URL:** `GET {{baseUrl}}/api/v1/users/me`\n- **Authentication:** Bearer token (inherited, `{{token}}`). A valid JWT is required.\n- **Roles:** Any authenticated user (no role restriction stated).\n- **Path / query parameters:** None.\n- **Headers:** `Accept: application/json`.\n- **Body:** None.\n\n## Successful response (200)\n```json\n{ \"data\": { \"id\": \"<user id>\" } }\n```\n`data` is the full user document. Only `id` is asserted; other fields are not verified (the collection mentions `role` and `googleId` exist on users).\n\n## Errors\nNot documented in the collection (not verified).\n\n## Notes\nOn success the test script stores `data.id` in `userId`.\n\n**Original notes:** Returns the authenticated user's full user document in data. Requires a valid JWT. On success, stores data.id in userId for later use."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Current User Profile",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Updated user data object is present', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.data).to.be.an('object');",
+                  "  pm.expect(body.data).to.have.property('id');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Sam\",\n  \"lastName\": \"Taylor\",\n  \"phone\": \"01012345678\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users/updateUser",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "updateUser"
+              ]
+            },
+            "description": "## Purpose\nUpdates the authenticated user's profile.\n\n## Request\n- **Method / URL:** `PATCH {{baseUrl}}/api/v1/users/updateUser`\n- **Authentication:** Bearer token (inherited, `{{token}}`).\n- **Roles:** Any authenticated user (no role restriction stated).\n- **Path / query parameters:** None.\n- **Headers:** `Accept: application/json`, `Content-Type: application/json`.\n- **Body fields (at least one required; unknown fields are rejected):** `firstName` (string), `lastName` (string), `profileImage` (string; format not verified), `phone` (string).\n\nExample:\n```json\n{ \"firstName\": \"Sam\", \"lastName\": \"Taylor\", \"phone\": \"01012345678\" }\n```\n\n## Successful response (200)\n```json\n{ \"data\": { \"id\": \"<user id>\" } }\n```\nOnly `id` is asserted; other fields are not verified.\n\n## Errors\nRejection of unknown fields or an empty body is stated, but the status code is not verified. Other errors: not verified.\n\n## Notes\nIf either account name is currently missing, provide both `firstName` and `lastName`. `email`, `googleId` and `role` cannot be changed here.\n\n**Original notes:** Updates the authenticated user's profile. At least one of firstName, lastName, profileImage, or phone is required; unknown fields are rejected. If either account name is missing, provide both firstName and lastName. Email, googleId, and role cannot be changed here."
+          },
+          "response": []
+        },
+        {
+          "name": "List Users",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('User list and pagination structure', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.data).to.be.an('array');",
+                  "  pm.expect(body.pagination).to.be.an('object');",
+                  "  pm.expect(body.pagination).to.have.all.keys('page', 'limit', 'total', 'totalPages');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users?page=1&limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "## Purpose\nLists all users with pagination.\n\n## Request\n- **Method / URL:** `GET {{baseUrl}}/api/v1/users?page=1&limit=20`\n- **Authentication:** Bearer token (inherited, `{{token}}`).\n- **Roles:** Admin only.\n- **Path parameters:** None.\n- **Query parameters:** `page` (integer, default 1), `limit` (integer, default 20, max 100). Other parameters are ignored.\n- **Headers:** `Accept: application/json`.\n- **Body:** None.\n\n## Successful response (200)\n```json\n{\n  \"data\": [ { \"id\": \"<user id>\" } ],\n  \"pagination\": { \"page\": 1, \"limit\": 20, \"total\": 0, \"totalPages\": 0 }\n}\n```\nItems are full user documents, including `role` and `googleId`. Other fields are not verified. Values are placeholders.\n\n## Errors\nNot documented in the collection (not verified).\n\n**Original notes:** Admin-only paginated user list. page defaults to 1; limit defaults to 20 and is capped at 100. The response includes full user documents, including role and googleId. Other query parameters are ignored."
+          },
+          "response": []
+        },
+        {
+          "name": "Get User by ID",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('User data object is present', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.data).to.be.an('object');",
+                  "  pm.expect(body.data).to.have.property('id');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users/{{userId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "{{userId}}"
+              ]
+            },
+            "description": "## Purpose\nReturns one user's full document.\n\n## Request\n- **Method / URL:** `GET {{baseUrl}}/api/v1/users/{{userId}}`\n- **Authentication:** Bearer token (inherited, `{{token}}`).\n- **Roles:** Admin only.\n- **Path parameters:** `userId` (string, ObjectId, required).\n- **Query parameters:** None.\n- **Headers:** `Accept: application/json`.\n- **Body:** None.\n\n## Successful response (200)\n```json\n{ \"data\": { \"id\": \"<user id>\" } }\n```\nOnly `id` is asserted; other fields are not verified.\n\n## Errors\n- **400** `INVALID_ID` - malformed ObjectId.\n- **404** `NOT_FOUND` - valid id, no matching user.\n\n**Original notes:** Admin-only lookup of a full user document. Set userId to a real user id. Malformed ObjectIds return 400 INVALID_ID; valid IDs without a matching user return 404 NOT_FOUND."
+          },
+          "response": []
+        },
+        {
+          "name": "Delete User",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 204', function () { pm.response.to.have.status(204); });",
+                  "pm.test('DELETE response body is empty', function () { pm.expect(pm.response.text()).to.eql(''); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users/{{userId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "{{userId}}"
+              ]
+            },
+            "description": "## Purpose\nDeletes a user account.\n\n## Request\n- **Method / URL:** `DELETE {{baseUrl}}/api/v1/users/{{userId}}`\n- **Authentication:** Bearer token (inherited, `{{token}}`).\n- **Roles:** The caller must be that same user or an admin.\n- **Path parameters:** `userId` (string, ObjectId, required).\n- **Query parameters:** None.\n- **Headers:** `Accept: application/json`.\n- **Body:** None.\n\n## Successful response (204)\nNo response body.\n\n## Errors\nNot documented in the collection (not verified), including the status returned when the caller is neither the user nor an admin.\n\n## Notes\nA linked Guest document is not deleted. Note that `userId` is also set by Get Current User, so running this with that value deletes your own account.\n\n**Original notes:** Deletes the specified user; caller must be that user or an admin. Requires userId and returns HTTP 204 with no response body. The API does not delete a linked Guest document."
+          },
+          "response": []
+        },
+        {
+          "name": "Update User Role",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Updated user data object is present', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.data).to.be.an('object');",
+                  "  pm.expect(body.data).to.have.property('id');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"user\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users/{{userId}}/role",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "{{userId}}",
+                "role"
+              ]
+            },
+            "description": "## Purpose\nChanges a user's role.\n\n## Request\n- **Method / URL:** `PATCH {{baseUrl}}/api/v1/users/{{userId}}/role`\n- **Authentication:** Bearer token (inherited, `{{token}}`).\n- **Roles:** Admin only.\n- **Path parameters:** `userId` (string, ObjectId, required).\n- **Query parameters:** None.\n- **Headers:** `Accept: application/json`, `Content-Type: application/json`.\n- **Body fields:** `role` (string, required) - `admin` or `user`.\n\nExample:\n```json\n{ \"role\": \"user\" }\n```\n\n## Successful response (200)\n```json\n{ \"data\": { \"id\": \"<user id>\" } }\n```\n`data` is the updated full user document; only `id` is asserted.\n\n## Errors\nNot documented in the collection (not verified).\n\n**Original notes:** Admin-only role update. The only accepted role values are admin and user. Requires userId and returns the updated full user document in data."
+          },
+          "response": []
+        }
+      ],
+      "description": "User accounts. Any authenticated user can read and update their own profile. Listing users, fetching a user by id and changing roles are admin-only. Deleting a user is allowed for that user or an admin. Roles accepted by the role update are `admin` and `user`. Contains 6 endpoints. Get Current User saves the account id to `userId`."
+    },
+    {
+      "name": "Bookings",
+      "item": [
+        {
+          "name": "Create Online Booking",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var checkIn = new Date();",
+                  "checkIn.setUTCDate(checkIn.getUTCDate() + 30);",
+                  "var checkOut = new Date(checkIn);",
+                  "checkOut.setUTCDate(checkOut.getUTCDate() + 3);",
+                  "pm.environment.set('checkInDate', checkIn.toISOString().slice(0, 10));",
+                  "pm.environment.set('checkOutDate', checkOut.toISOString().slice(0, 10));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', function () { pm.response.to.have.status(201); });",
+                  "pm.test('Created booking data object is present', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.data).to.be.an('object');",
+                  "  pm.expect(body.data).to.have.property('id');",
+                  "  pm.expect(body.data).to.have.property('pricePerNight');",
+                  "  pm.expect(body.data).to.have.property('totalPrice');",
+                  "});",
+                  "var responseBody = pm.response.json();",
+                  "if (responseBody && responseBody.data && responseBody.data.id) { pm.environment.set('bookingId', responseBody.data.id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"room\": \"{{roomId}}\",\n  \"checkInDate\": \"{{checkInDate}}\",\n  \"checkOutDate\": \"{{checkOutDate}}\",\n  \"guestsCount\": 1,\n  \"notes\": \"Late arrival\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings/online",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings",
+                "online"
+              ]
+            },
+            "description": "## Purpose\nCreates a booking for the authenticated user (online booking).\n\n## Request\n- **Method / URL:** `POST {{baseUrl}}/api/v1/bookings/online`\n- **Authentication:** Bearer token (inherited, `{{token}}`).\n- **Roles:** Any authenticated user (no role restriction stated). The account must have `firstName` and `lastName`.\n- **Path / query parameters:** None.\n- **Headers:** `Accept: application/json`, `Content-Type: application/json`.\n- **Body fields:**\n\n| Field | Type | Required | Rule |\n|---|---|---|---|\n| room | string | Yes | Valid room ObjectId |\n| checkInDate | string | Yes | Valid `YYYY-MM-DD` date |\n| checkOutDate | string | Yes | Valid `YYYY-MM-DD`, after check-in |\n| guestsCount | integer | Yes | Positive |\n| notes | string | No | - |\n\nExample:\n```json\n{\n  \"room\": \"{{roomId}}\",\n  \"checkInDate\": \"{{checkInDate}}\",\n  \"checkOutDate\": \"{{checkOutDate}}\",\n  \"guestsCount\": 1,\n  \"notes\": \"Late arrival\"\n}\n```\n\n## Successful response (201)\n```json\n{ \"data\": { \"id\": \"<booking id>\", \"pricePerNight\": 0, \"totalPrice\": 0 } }\n```\n`id`, `pricePerNight` and `totalPrice` are asserted; other fields are not verified. Values are placeholders.\n\n## Errors\nNot documented in the collection (not verified).\n\n## Notes\n`pricePerNight`, `totalPrice`, status, paymentStatus, source and guest are set by the server. The service resolves or creates the user's Guest record. The pre-request script sets check-in 30 days and checkout 33 days from now (UTC). On success `data.id` is stored in `bookingId`.\n\n**Original notes:** Creates a booking for the authenticated user; the service resolves or creates that user's Guest record and requires the account to have firstName and lastName. room must be a valid room ObjectId; dates are valid YYYY-MM-DD calendar dates with checkout after check-in; guestsCount is a positive integer; notes is optional. The pre-request script sets check-in 30 days and checkout 33 days from execution time. Price, status, paymentStatus, source, guest, and totalPrice are server-controlled. On success, stores data.id in bookingId."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Reception Booking",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var checkIn = new Date();",
+                  "checkIn.setUTCDate(checkIn.getUTCDate() + 30);",
+                  "var checkOut = new Date(checkIn);",
+                  "checkOut.setUTCDate(checkOut.getUTCDate() + 3);",
+                  "pm.environment.set('checkInDate', checkIn.toISOString().slice(0, 10));",
+                  "pm.environment.set('checkOutDate', checkOut.toISOString().slice(0, 10));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', function () { pm.response.to.have.status(201); });",
+                  "pm.test('Created booking data object is present', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.data).to.be.an('object');",
+                  "  pm.expect(body.data).to.have.property('id');",
+                  "});",
+                  "var responseBody = pm.response.json();",
+                  "if (responseBody && responseBody.data && responseBody.data.id) { pm.environment.set('bookingId', responseBody.data.id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"guest\": {\n    \"firstName\": \"Sam\",\n    \"lastName\": \"Taylor\",\n    \"email\": \"sam.taylor@example.com\",\n    \"phone\": \"01012345678\"\n  },\n  \"room\": \"{{roomId}}\",\n  \"checkInDate\": \"{{checkInDate}}\",\n  \"checkOutDate\": \"{{checkOutDate}}\",\n  \"guestsCount\": 1,\n  \"notes\": \"Walk-in\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings/reception",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings",
+                "reception"
+              ]
+            },
+            "description": "## Purpose\nCreates a walk-in booking at reception, optionally creating the guest in the same operation.\n\n## Request\n- **Method / URL:** `POST {{baseUrl}}/api/v1/bookings/reception`\n- **Authentication:** Bearer token (inherited, `{{token}}`).\n- **Roles:** Admin only.\n- **Path / query parameters:** None.\n- **Headers:** `Accept: application/json`, `Content-Type: application/json`.\n- **Body fields:**\n\n| Field | Type | Required | Rule |\n|---|---|---|---|\n| guest | string or object | Yes | Existing Guest ObjectId string, or object with `firstName`, `lastName` and at least one of `email`/`phone` |\n| guest.email | string | Conditional | Valid email (new guest) |\n| guest.phone | string | Conditional | Nonempty value must match `01[0125]` + 8 digits (new guest) |\n| room | string | Yes | Valid room ObjectId |\n| checkInDate | string | Yes | `YYYY-MM-DD` |\n| checkOutDate | string | Yes | `YYYY-MM-DD`, after check-in |\n| guestsCount | integer | Yes | Positive |\n| notes | string | No | - |\n\nExample:\n```json\n{\n  \"guest\": {\n    \"firstName\": \"Sam\",\n    \"lastName\": \"Taylor\",\n    \"email\": \"sam.taylor@example.com\",\n    \"phone\": \"01012345678\"\n  },\n  \"room\": \"{{roomId}}\",\n  \"checkInDate\": \"{{checkInDate}}\",\n  \"checkOutDate\": \"{{checkOutDate}}\",\n  \"guestsCount\": 1,\n  \"notes\": \"Walk-in\"\n}\n```\n\n## Successful response (201)\n```json\n{ \"data\": { \"id\": \"<booking id>\" } }\n```\nOnly `id` is asserted; other fields are not verified.\n\n## Errors\nNot documented in the collection (not verified).\n\n## Notes\nThe booking and any new Guest are created in a single transaction. The pre-request script sets check-in 30 days and checkout 33 days from now. On success `data.id` is stored in `bookingId`.\n\n**Original notes:** Admin-only walk-in booking. guest must be an existing Guest ObjectId string or a guest object with firstName, lastName, and at least one of email or phone. For a new guest, email must be valid and nonempty phone must match 01[0125] followed by eight digits. room must be a valid room ObjectId; dates must be YYYY-MM-DD and checkout after check-in; guestsCount is a positive integer. The pre-request script sets future dates 30 and 33 days from execution. Booking and new Guest are created in a transaction. On success, stores data.id in bookingId."
+          },
+          "response": []
+        },
+        {
+          "name": "List My Bookings",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Booking list and pagination structure', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.data).to.be.an('array');",
+                  "  pm.expect(body.pagination).to.be.an('object');",
+                  "  pm.expect(body.pagination).to.have.all.keys('page', 'limit', 'total', 'totalPages');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings/my-bookings?page=1&limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings",
+                "my-bookings"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "## Purpose\nLists the authenticated user's own bookings.\n\n## Request\n- **Method / URL:** `GET {{baseUrl}}/api/v1/bookings/my-bookings?page=1&limit=20`\n- **Authentication:** Bearer token (inherited, `{{token}}`).\n- **Roles:** Any authenticated user (no role restriction stated).\n- **Path parameters:** None.\n- **Query parameters:** `page` (integer, default 1), `limit` (integer, default 20, max 100). Other filters and sort parameters are ignored.\n- **Headers:** `Accept: application/json`.\n- **Body:** None.\n\n## Successful response (200)\n```json\n{\n  \"data\": [ { \"id\": \"<booking id>\" } ],\n  \"pagination\": { \"page\": 1, \"limit\": 20, \"total\": 0, \"totalPages\": 0 }\n}\n```\nNewest first. `room` is populated; `guest` remains an ObjectId. If the user has no Guest profile, `data` is an empty list. Other booking fields are not verified here.\n\n## Errors\nNot documented in the collection (not verified).\n\n**Original notes:** Returns bookings associated with the authenticated user's Guest profile, newest first. If no Guest profile exists, returns an empty list. page defaults to 1; limit defaults to 20 and is capped at 100. Other filters and sort parameters are ignored. Room is populated; guest remains an ObjectId."
+          },
+          "response": []
+        },
+        {
+          "name": "List All Bookings",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Booking list and pagination structure', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.data).to.be.an('array');",
+                  "  pm.expect(body.pagination).to.be.an('object');",
+                  "  pm.expect(body.pagination).to.have.all.keys('page', 'limit', 'total', 'totalPages');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings?status=confirmed,checked-in&source=online&page=1&limit=20&sort=-createdAt",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "confirmed,checked-in"
+                },
+                {
+                  "key": "source",
+                  "value": "online"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                },
+                {
+                  "key": "sort",
+                  "value": "-createdAt"
+                }
+              ]
+            },
+            "description": "## Purpose\nLists all bookings with filtering, sorting and pagination.\n\n## Request\n- **Method / URL:** `GET {{baseUrl}}/api/v1/bookings?status=confirmed,checked-in&source=online&page=1&limit=20&sort=-createdAt`\n- **Authentication:** Bearer token (inherited, `{{token}}`).\n- **Roles:** Admin only.\n- **Path parameters:** None.\n- **Query parameters (all optional):**\n  - `status` - comma-separated: `confirmed`, `checked-in`, `checked-out`, `cancelled`.\n  - `source` - comma-separated: `online`, `reception`.\n  - `room`, `guest` - 24-character hexadecimal ObjectIds.\n  - `page` (default 1), `limit` (default 20, max 100).\n  - `sort` - `createdAt`, `checkInDate`, `checkOutDate` or `totalPrice`, optionally prefixed with `-`. Default `-createdAt`.\n- **Headers:** `Accept: application/json`.\n- **Body:** None.\n\n## Successful response (200)\n```json\n{\n  \"data\": [ { \"id\": \"<booking id>\" } ],\n  \"pagination\": { \"page\": 1, \"limit\": 20, \"total\": 0, \"totalPages\": 0 }\n}\n```\n`guest` and `room` are populated with limited fields (which fields: not verified).\n\n## Errors\nNot documented in the collection (not verified), including the response to invalid filter values.\n\n## Notes\nNo date filter is implemented.\n\n**Original notes:** Admin-only booking list. Optional status accepts comma-separated confirmed, checked-in, checked-out, cancelled; source accepts online or reception, comma-separated. room and guest accept 24-character hexadecimal ObjectIds. page defaults to 1, limit to 20 (max 100). sort supports createdAt, checkInDate, checkOutDate, totalPrice, optionally prefixed with -; default is -createdAt. Guest and room are populated with limited fields. No date filter is implemented."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Booking Status",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Updated booking data object is present', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.data).to.be.an('object');",
+                  "  pm.expect(body.data).to.have.property('id');",
+                  "  pm.expect(body.data).to.have.property('status');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"checked-in\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings/{{bookingId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings",
+                "{{bookingId}}",
+                "status"
+              ]
+            },
+            "description": "## Purpose\nMoves a booking through check-in and check-out.\n\n## Request\n- **Method / URL:** `PATCH {{baseUrl}}/api/v1/bookings/{{bookingId}}/status`\n- **Authentication:** Bearer token (inherited, `{{token}}`).\n- **Roles:** Admin only.\n- **Path parameters:** `bookingId` (string, ObjectId, required).\n- **Query parameters:** None.\n- **Headers:** `Accept: application/json`, `Content-Type: application/json`.\n- **Body fields:** `status` (string, required) - `checked-in` or `checked-out`.\n\nExample:\n```json\n{ \"status\": \"checked-in\" }\n```\n\n## Successful response (200)\n```json\n{ \"data\": { \"id\": \"<booking id>\", \"status\": \"checked-in\" } }\n```\n`id` and `status` are asserted; other fields are not verified.\n\n## Errors\n- **404** - booking not found (stated as possible).\n- **409** - booking not in the correct current state (stated as possible).\n- Other statuses: not verified.\n\n## Notes\nAllowed transitions: `confirmed` to `checked-in`, and `checked-in` to `checked-out`.\n\n**Original notes:** Admin-only status transition. Accepted requested status values are checked-in and checked-out, but service transitions are limited to confirmed → checked-in and checked-in → checked-out. Requires an existing bookingId in the appropriate current state; otherwise the API can return 404 or 409."
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel Booking",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Successful cancellation returns booking data', function () {",
+                  "  var body = pm.response.json();",
+                  "  pm.expect(body.data).to.be.an('object');",
+                  "  pm.expect(body.data).to.have.property('id');",
+                  "  pm.expect(body.data).to.have.property('status', 'cancelled');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings/{{bookingId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings",
+                "{{bookingId}}",
+                "cancel"
+              ]
+            },
+            "description": "## Purpose\nCancels a booking.\n\n## Request\n- **Method / URL:** `PATCH {{baseUrl}}/api/v1/bookings/{{bookingId}}/cancel`\n- **Authentication:** Bearer token (inherited, `{{token}}`).\n- **Roles:** The booking's owner, or an admin (any booking).\n- **Path parameters:** `bookingId` (string, ObjectId, required).\n- **Query parameters:** None.\n- **Headers:** `Accept: application/json`.\n- **Body:** None required.\n\n## Successful response (200)\n```json\n{ \"data\": { \"id\": \"<booking id>\", \"status\": \"cancelled\" } }\n```\n`id` and `status: \"cancelled\"` are asserted; other fields are not verified.\n\n## Errors\n- **409** - booking is not `confirmed` or `checked-in`.\n- Other statuses (not found, not owner): not verified.\n\n## Notes\nOnly `confirmed` and `checked-in` bookings can be cancelled.\n\n**Original notes:** Cancels a booking owned by the authenticated user or any booking for an admin. No request body is required. Only confirmed and checked-in bookings can be cancelled; other states return 409. Requires bookingId and the appropriate owner/admin token. On successful update, returns 200 with the booking in data."
+          },
+          "response": []
+        }
+      ],
+      "description": "Room bookings. Authenticated users create online bookings, list their own bookings and cancel their own; admins create reception (walk-in) bookings, list all bookings, change status and cancel any booking. Booking statuses named in the collection: `confirmed`, `checked-in`, `checked-out`, `cancelled`. Booking sources: `online`, `reception`. Contains 6 endpoints. The create requests save the new booking id to `bookingId` and set `checkInDate`/`checkOutDate` in their pre-request scripts."
+    }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "bearer_token_0b1z",
+      "secret": true
+    }
+  ]
+}
