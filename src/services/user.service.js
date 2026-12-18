@@ -21,13 +21,31 @@ const getSelfUserService = async (userId) => {
 
 // Update User
 const updateUserService = async (userId, body) => {
-    const { error } = validateUpdateUser(body);
+    const { error, value } = validateUpdateUser(body);
     if (error) {
         throw validationError(error);
     }
+    const user = await User.findById(userId).select('firstName lastName');
+    if (!user) {
+        throw new AppError(
+            StatusCodes.NOT_FOUND,
+            ERROR_CODES.NOT_FOUND,
+            'User Not Found',
+        );
+    }
+    const finalFirst = value.firstName?.trim() || user.firstName?.trim();
+    const finalLast = value.lastName?.trim() || user.lastName?.trim();
+
+    if ((value.firstName || value.lastName) && (!finalFirst || !finalLast)) {
+        throw new AppError(
+            StatusCodes.BAD_REQUEST,
+            ERROR_CODES.BAD_REQUEST,
+            'Please provide both first name and last name to complete your profile.',
+        );
+    }
     const updatedUser = await User.findByIdAndUpdate(
         userId,
-        { $set: body },
+        { $set: value },
         { returnDocument: 'after', runValidators: true },
     );
 

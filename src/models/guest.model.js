@@ -4,10 +4,10 @@ const { toJSONPlugin } = require('../config/toJSON.plugin');
 
 const GuestSchema = mongoose.Schema(
     {
-        user:{
-            type:mongoose.Schema.Types.ObjectId,
-            ref:'User',
-            default:null,
+        user: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'User',
+            default: null,
         },
         firstName: {
             type: String,
@@ -34,20 +34,31 @@ const GuestSchema = mongoose.Schema(
     { timestamps: true },
 );
 
+GuestSchema.index(
+    { user: 1 },
+    {
+        unique: true,
+        partialFilterExpression: {
+            user: { $type: 'objectId' },
+        },
+    },
+);
+// Create Guest Validation Schema
+const createGuestSchema = Joi.object({
+    firstName: Joi.string().trim().required(),
+    lastName: Joi.string().trim().required(),
+    email: Joi.string().email().trim().optional(),
+    phone: Joi.string()
+        .trim()
+        .optional()
+        .pattern(/^01[0125][0-9]{8}$/)
+        .message('Please Enter Valid Egyptain Number')
+        .allow('', null),
+}).or('email', 'phone');
+
 // Validate Create Guest
 function validateCreateGuest(obj) {
-    const schema = Joi.object({
-        firstName: Joi.string().trim().required(),
-        lastName: Joi.string().trim().required(),
-        email: Joi.string().email().trim().optional(),
-        phone: Joi.string()
-            .trim()
-            .optional()
-            .pattern(/^01[0125][0-9]{8}$/)
-            .message('Please Enter Valid Egyptain Number')
-            .allow('', null),
-    }).or('email', 'phone');
-    return schema.validate(obj, { abortEarly: false });
+    return createGuestSchema.validate(obj, { abortEarly: false });
 }
 
 // Validate Update Guest
@@ -69,4 +80,5 @@ module.exports = {
     Guest,
     validateCreateGuest,
     validateUpdateGuest,
+    createGuestSchema,
 };

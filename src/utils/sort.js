@@ -5,7 +5,9 @@ const ERROR_CODES = require('../constants/errorCodes');
 const getSort = (sortQuery, allowedFields, defaultFields) => {
     if (sortQuery === undefined) return defaultFields;
 
-    const fields = String(sortQuery).split(',');
+    const fields = String(sortQuery)
+        .split(',')
+        .map((field) => field.trim());
     const isValidField = fields.some(
         (field) => !allowedFields.includes(field.replace(/^-/, '')),
     );
