@@ -1,13 +1,6 @@
 const { StatusCodes } = require('http-status-codes');
-const {
-    validateOnlineBooking,
-    Booking,
-    validateReceptionBooking,
-    validateGetAllBookingsQueries,
-    validateBookingStatusUpdate,
-} = require('../models/booking.model');
+const { Booking } = require('../models/booking.model');
 const AppError = require('../utils/AppError');
-const validationError = require('../utils/validationError');
 const { Room } = require('../models/room.model');
 const ERROR_CODES = require('../constants/errorCodes');
 const { STATUS, SOURCE } = require('../constants/status');
@@ -134,12 +127,8 @@ const createBookingCore = async ({ value, source, resolveGuest }) => {
 };
 
 const createOnlineBookingService = async (userId, bookingData) => {
-    const { error, value } = validateOnlineBooking(bookingData);
-    if (error) {
-        throw validationError(error);
-    }
     return createBookingCore({
-        value,
+        value: bookingData,
         source: SOURCE.ONLINE,
         resolveGuest: (session) =>
             ensureGuestForBookingService(userId, session),
@@ -147,11 +136,7 @@ const createOnlineBookingService = async (userId, bookingData) => {
 };
 
 const createReceptionBookingService = async (bookingData) => {
-    const { error, value } = validateReceptionBooking(bookingData);
-    if (error) {
-        throw validationError(error);
-    }
-    const { guest: guestInputs, ...data } = value;
+    const { guest: guestInputs, ...data } = bookingData;
     return createBookingCore({
         value: data,
         source: SOURCE.RECEPTION,
@@ -194,14 +179,10 @@ const getUserBookingsService = async (userId, query) => {
 };
 
 const getAllBookingsService = async (query) => {
-    const { error, value } = validateGetAllBookingsQueries(query);
-    if (error) {
-        throw validationError(error);
-    }
-    const { page, limit, skip } = getPagination(value);
-    const filter = bookingFilter(value);
+    const { page, limit, skip } = getPagination(query);
+    const filter = bookingFilter(query);
     const sortBy = getSort(
-        value.sort,
+        query.sort,
         BOOKING_SORT.ALLOWED_FIELDS,
         BOOKING_SORT.DEFAULT,
     );
@@ -227,10 +208,6 @@ const getAllBookingsService = async (query) => {
 };
 
 const updateBookingStatusService = async (bookingId, bookingData) => {
-    const { error, value } = validateBookingStatusUpdate(bookingData);
-    if (error) {
-        throw validationError(error);
-    }
     const booking = await Booking.findById(bookingId);
     if (!booking) {
         throw new AppError(
@@ -241,15 +218,15 @@ const updateBookingStatusService = async (bookingId, bookingData) => {
     }
     const isValidTransition =
         (booking.status === STATUS.CONFIRMED &&
-            value.status === STATUS.CHECKED_IN) ||
+            bookingData.status === STATUS.CHECKED_IN) ||
         (booking.status === STATUS.CHECKED_IN &&
-            value.status === STATUS.CHECKED_OUT);
+            bookingData.status === STATUS.CHECKED_OUT);
 
     if (!isValidTransition) {
         throw new AppError(
             StatusCodes.CONFLICT,
             ERROR_CODES.CONFLICT,
-            `cannot change booking status from ${booking.status} to ${value.status}`,
+            `cannot change booking status from ${booking.status} to ${bookingData.status}`,
         );
     }
     const updateBooking = await Booking.findOneAndUpdate(
@@ -257,7 +234,7 @@ const updateBookingStatusService = async (bookingId, bookingData) => {
             _id: bookingId,
             status: booking.status,
         },
-        { $set: { status: value.status } },
+        { $set: { status: bookingData.status } },
         { returnDocument: 'after', runValidators: true },
     );
     if (!updateBooking) {
@@ -282,7 +259,7 @@ const cancelBookingService = async (bookingId, user) => {
     }
 
     const isAdmin = user.role === ROLES.ADMIN;
-    const isOwner = booking.guest.user?.toString() === user.id;
+    const isOwner = booking.guest?.user?.toString() === user.id;
     if (!isAdmin && !isOwner) {
         throw new AppError(
             StatusCodes.FORBIDDEN,
@@ -309,9 +286,11 @@ const cancelBookingService = async (bookingId, user) => {
         { returnDocument: 'after', runValidators: true },
     );
     if (!cancelledBooking) {
-        (StatusCodes.CONFLICT,
+        throw new AppError(
+            StatusCodes.CONFLICT,
             ERROR_CODES.CONFLICT,
-            'Booking status has changed. Please try again.');
+            'Booking status has changed. Please try again.',
+        );
     }
     return cancelledBooking;
 };

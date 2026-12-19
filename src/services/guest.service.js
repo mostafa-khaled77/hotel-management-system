@@ -1,6 +1,7 @@
 const { StatusCodes } = require('http-status-codes');
 const { GUEST_SORT } = require('../constants/guestSort');
-const { Guest, validateCreateGuest } = require('../models/guest.model');
+const { Guest } = require('../models/guest.model');
+const { createGuestSchema } = require('../validators/guest.validator');
 const AppError = require('../utils/AppError');
 const guestFilter = require('../utils/guestFilter');
 const getPagination = require('../utils/pagination');
@@ -75,7 +76,9 @@ const resolveReceptionGuest = async (guestInput, session) => {
         guestInput !== null &&
         !Array.isArray(guestInput)
     ) {
-        const { error, value } = validateCreateGuest(guestInput);
+        const { error, value } = createGuestSchema.validate(guestInput, {
+            abortEarly: false,
+        });
         if (error) {
             throw validationError(error);
         }

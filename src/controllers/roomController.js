@@ -1,9 +1,4 @@
 const asyncHandler = require('express-async-handler');
-const {
-    validateCreateRoom,
-    validateUpdateRoom,
-} = require('../models/room.model');
-const validationError = require('../utils/validationError');
 const { StatusCodes } = require('http-status-codes');
 const {
     createRoomService,
@@ -41,12 +36,8 @@ const getRoomById = asyncHandler(async (req, res) => {
  * @method POST
  * @access private(only Admins)
  */
-const createNewRoom = asyncHandler(async (req, res, next) => {
-    const { error } = validateCreateRoom(req.body);
-    if (error) {
-        return next(validationError(error));
-    }
-    const result = await createRoomService(req.body);
+const createNewRoom = asyncHandler(async (req, res) => {
+    const result = await createRoomService(res.locals.validatedData);
     res.success(result, StatusCodes.CREATED);
 });
 
@@ -56,12 +47,11 @@ const createNewRoom = asyncHandler(async (req, res, next) => {
  * @method PATCH
  * @access private(only Admins)
  */
-const updateRoom = asyncHandler(async (req, res, next) => {
-    const { error } = validateUpdateRoom(req.body);
-    if (error) {
-        return next(validationError(error));
-    }
-    const updatedRoom = await updateRoomService(req.params.id, req.body);
+const updateRoom = asyncHandler(async (req, res) => {
+    const updatedRoom = await updateRoomService(
+        req.params.id,
+        res.locals.validatedData,
+    );
     res.success(updatedRoom);
 });
 
@@ -72,7 +62,7 @@ const updateRoom = asyncHandler(async (req, res, next) => {
  * @access private(only Admins)
  */
 const deleteRoom = asyncHandler(async (req, res) => {
-    const deletedRoom = await deleteRoomService(req.params.id);
+    await deleteRoomService(req.params.id);
     res.status(StatusCodes.NO_CONTENT).send();
 });
 

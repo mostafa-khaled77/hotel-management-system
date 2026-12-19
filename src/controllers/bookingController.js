@@ -17,7 +17,7 @@ const {
  */
 const createOnlineBooking = asyncHandler(async (req, res) => {
     const userId = req.user.id;
-    const bookingData = req.body;
+    const bookingData = res.locals.validatedData;
     const newBooking = await createOnlineBookingService(userId, bookingData);
     res.success(newBooking, StatusCodes.CREATED);
 });
@@ -29,7 +29,9 @@ const createOnlineBooking = asyncHandler(async (req, res) => {
  * @access private(only Admin)
  */
 const createReceptionBooking = asyncHandler(async (req, res) => {
-    const booking = await createReceptionBookingService(req.body);
+    const booking = await createReceptionBookingService(
+        res.locals.validatedData,
+    );
     res.success(booking, StatusCodes.CREATED);
 });
 
@@ -56,7 +58,7 @@ const getUserBookings = asyncHandler(async (req, res) => {
  * @access private(only Admins)
  */
 const getAllBookings = asyncHandler(async (req, res) => {
-    const query = req.query;
+    const query = res.locals.validatedData;
     const { bookingList, pagination } = await getAllBookingsService(query);
     res.success(bookingList, StatusCodes.OK, pagination);
 });
@@ -69,7 +71,7 @@ const getAllBookings = asyncHandler(async (req, res) => {
  */
 const updateBookingStatus = asyncHandler(async (req, res) => {
     const bookingId = req.params.id;
-    const bookingData = req.body;
+    const bookingData = res.locals.validatedData;
     const updateBooking = await updateBookingStatusService(
         bookingId,
         bookingData,
