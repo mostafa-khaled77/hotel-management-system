@@ -7,7 +7,9 @@ const getSort = (sortQuery, allowedFields, defaultFields) => {
 
     const fields = String(sortQuery)
         .split(',')
-        .map((field) => field.trim());
+        .map((field) => field.trim())
+        .filter(Boolean);
+    if (fields.length === 0) return defaultFields;
     const isValidField = fields.some(
         (field) => !allowedFields.includes(field.replace(/^-/, '')),
     );
