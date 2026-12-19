@@ -1,4 +1,4 @@
-const requiredEnvviable = [
+const requiredEnvVariables = [
     'PORT',
     'MONGO_URI',
     'GOOGLE_CLIENT_ID',
@@ -6,10 +6,11 @@ const requiredEnvviable = [
     'GOOGLE_CALLBACK_URL',
     'JWT_SECRET',
     'JWT_EXPIRES_IN',
+    'FRONTEND_URL',
 ];
 
 const validateEnv = () => {
-    const missingVars = requiredEnvviable.filter((v) => !process.env[v]);
+    const missingVars = requiredEnvVariables.filter((v) => !process.env[v]);
 
     if (missingVars.length > 0) {
         throw new Error(

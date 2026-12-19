@@ -1,7 +1,6 @@
 const { default: mongoose } = require('mongoose');
 const { toJSONPlugin } = require('../config/toJSON.plugin');
 const { ROLES } = require('../constants/roles');
-const Joi = require('joi');
 
 const UserSchema = new mongoose.Schema(
     {
@@ -47,32 +46,6 @@ const UserSchema = new mongoose.Schema(
 UserSchema.plugin(toJSONPlugin);
 const User = mongoose.model('User', UserSchema);
 
-function validateUpdateUser(obj) {
-    const schema = Joi.object({
-        firstName: Joi.string().trim().min(1),
-        lastName: Joi.string().trim().min(1),
-        profileImage: Joi.string().trim().allow(''),
-        phone: Joi.string().trim().allow(''),
-    })
-        .min(1)
-        .unknown(false);
-
-    return schema.validate(obj, { abortEarly: false });
-}
-
-// Validate User Role
-function validateUpdateUserRole(data) {
-    const schema = Joi.object({
-        role: Joi.string()
-            .valid(...Object.values(ROLES))
-            .required(),
-    });
-
-    return schema.validate(data, { abortEarly: false });
-}
-
 module.exports = {
     User,
-    validateUpdateUser,
-    validateUpdateUserRole,
 };

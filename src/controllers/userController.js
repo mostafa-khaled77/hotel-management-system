@@ -27,7 +27,10 @@ const getSelfUser = asyncHandler(async (req, res) => {
  * @access private(only user itself)
  */
 const updateUserProfile = asyncHandler(async (req, res) => {
-    const updatedUser = await updateUserService(req.user.id, req.body);
+    const updatedUser = await updateUserService(
+        req.user.id,
+        res.locals.validatedData,
+    );
     res.success(updatedUser, StatusCodes.OK);
 });
 
@@ -49,7 +52,7 @@ const getAllUsers = asyncHandler(async (req, res) => {
  * @access private(only Admins or User Itself)
  */
 const deleteAnUser = asyncHandler(async (req, res) => {
-    const deleteUser = await deleteUsersService(req.params.id);
+    await deleteUsersService(req.params.id);
     res.status(StatusCodes.NO_CONTENT).send();
 });
 
@@ -71,7 +74,7 @@ const getUserById = asyncHandler(async (req, res) => {
  * @access private(only Admins)
  */
 const updateUserRole = asyncHandler(async (req, res) => {
-    const { role } = req.body;
+    const { role } = res.locals.validatedData;
     const updatedUser = await updateUserRoleService(req.params.id, role);
     res.success(updatedUser);
 });

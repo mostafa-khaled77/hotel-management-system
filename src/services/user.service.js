@@ -1,9 +1,7 @@
 const { StatusCodes } = require('http-status-codes');
 const AppError = require('../utils/AppError');
 const ERROR_CODES = require('../constants/errorCodes');
-const { User, validateUpdateUserRole } = require('../models/user.model');
-const { validateUpdateUser } = require('../models/user.model');
-const validationError = require('../utils/validationError');
+const { User } = require('../models/user.model');
 const getPagination = require('../utils/pagination');
 
 // Get User Profile
@@ -21,10 +19,6 @@ const getSelfUserService = async (userId) => {
 
 // Update User
 const updateUserService = async (userId, body) => {
-    const { error, value } = validateUpdateUser(body);
-    if (error) {
-        throw validationError(error);
-    }
     const user = await User.findById(userId).select('firstName lastName');
     if (!user) {
         throw new AppError(
@@ -33,10 +27,10 @@ const updateUserService = async (userId, body) => {
             'User Not Found',
         );
     }
-    const finalFirst = value.firstName?.trim() || user.firstName?.trim();
-    const finalLast = value.lastName?.trim() || user.lastName?.trim();
+    const finalFirst = body.firstName?.trim() || user.firstName?.trim();
+    const finalLast = body.lastName?.trim() || user.lastName?.trim();
 
-    if ((value.firstName || value.lastName) && (!finalFirst || !finalLast)) {
+    if ((body.firstName || body.lastName) && (!finalFirst || !finalLast)) {
         throw new AppError(
             StatusCodes.BAD_REQUEST,
             ERROR_CODES.BAD_REQUEST,
@@ -45,7 +39,7 @@ const updateUserService = async (userId, body) => {
     }
     const updatedUser = await User.findByIdAndUpdate(
         userId,
-        { $set: value },
+        { $set: body },
         { returnDocument: 'after', runValidators: true },
     );
 
@@ -105,10 +99,6 @@ const getUserByIdService = async (userId) => {
 
 // Update User Role
 const updateUserRoleService = async (userId, role) => {
-    const { error } = validateUpdateUserRole({ role });
-    if (error) {
-        throw validationError(error);
-    }
     const updatedUser = await User.findByIdAndUpdate(
         userId,
         { role },

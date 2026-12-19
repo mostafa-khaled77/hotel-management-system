@@ -1,10 +1,5 @@
 const asyncHandler = require('express-async-handler');
-const {
-    validateCreateGuest,
-    validateUpdateGuest,
-} = require('../models/guest.model');
 const { StatusCodes } = require('http-status-codes');
-const validationError = require('../utils/validationError');
 const {
     getAllGuestsService,
     getGuestByIdService,
@@ -20,7 +15,9 @@ const {
  *  @access  private(only admins)
  */
 const getAllGuests = asyncHandler(async (req, res) => {
-    const { guestsList, pagination } = await getAllGuestsService(req.query);
+    const { guestsList, pagination } = await getAllGuestsService(
+        res.locals.validatedData,
+    );
     res.success(guestsList, StatusCodes.OK, pagination);
 });
 
@@ -41,12 +38,8 @@ const getGuestById = asyncHandler(async (req, res) => {
  * @method  POST
  *  @access  private(only admins)
  */
-const createNewGuest = asyncHandler(async (req, res, next) => {
-    const { error } = validateCreateGuest(req.body);
-    if (error) {
-        return next(validationError(error));
-    }
-    const result = await createNewGuestService(req.body);
+const createNewGuest = asyncHandler(async (req, res) => {
+    const result = await createNewGuestService(res.locals.validatedData);
     res.success(result, StatusCodes.CREATED);
 });
 
@@ -56,12 +49,11 @@ const createNewGuest = asyncHandler(async (req, res, next) => {
  * @method  PATCH
  *  @access  private(only admins)
  */
-const updateGuest = asyncHandler(async (req, res, next) => {
-    const { error } = validateUpdateGuest(req.body);
-    if (error) {
-        return next(validationError(error));
-    }
-    const updatedGuest = await updateGuestService(req.params.id, req.body);
+const updateGuest = asyncHandler(async (req, res) => {
+    const updatedGuest = await updateGuestService(
+        req.params.id,
+        res.locals.validatedData,
+    );
     res.success(updatedGuest);
 });
 
@@ -72,7 +64,7 @@ const updateGuest = asyncHandler(async (req, res, next) => {
  *  @access  private(only admins)
  */
 const deleteGuest = asyncHandler(async (req, res) => {
-    const deletedGuest = await deleteGuestService(req.params.id);
+    await deleteGuestService(req.params.id);
     res.status(StatusCodes.NO_CONTENT).send();
 });
 

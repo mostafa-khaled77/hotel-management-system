@@ -5,7 +5,7 @@ const { default: mongoose } = require('mongoose');
 
 const validateObjectId = (req, res, next) => {
     const { id } = req.params;
-    if (!mongoose.Types.ObjectId.isValid(id)) {
+    if (!mongoose.isObjectIdOrHexString(id)) {
         return next(
             new AppError(
                 StatusCodes.BAD_REQUEST,

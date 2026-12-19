@@ -37,7 +37,7 @@ const googleCallback = asyncHandler(async (req, res) => {
     );
 });
 
-const loginFailed = asyncHandler(async (req, res, next) => {
+const loginFailed = asyncHandler(async () => {
     throw new AppError(
         StatusCodes.UNAUTHORIZED,
         ERROR_CODES.UNAUTHORIZED,

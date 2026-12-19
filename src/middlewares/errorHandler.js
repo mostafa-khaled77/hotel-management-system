@@ -14,20 +14,35 @@ const notFound = (req, res, next) => {
 
 // eslint-disable-next-line no-unused-vars
 const errorHandler = (err, req, res, next) => {
-    let statusCode = err.statusCode || StatusCodes.INTERNAL_SERVER_ERROR;
-    let code = err.code || err.errorCode || ERROR_CODES.INTERNAL_SERVER_ERROR;
-    let message =
-        err.statusCode || err.value ? err.message : 'Something went wrong.';
-    const details = err.details || [];
+    if (err instanceof AppError) {
+        return res.status(err.statusCode).json({
+            error: {
+                code: err.code,
+                message: err.message,
+                details: err.details,
+            },
+        });
+    }
 
     if (err.code === 11000) {
         const field = Object.keys(err.keyValue || {})[0] || 'field';
-        statusCode = StatusCodes.CONFLICT;
-        code = ERROR_CODES.DUPLICATE_KEY;
-        message = `${field} already exists`;
+        return res.status(StatusCodes.CONFLICT).json({
+            error: {
+                code: ERROR_CODES.DUPLICATE_KEY,
+                message: `${field} already exists.`,
+                details: [],
+            },
+        });
     }
 
-    res.status(statusCode).json({ error: { code, message, details } });
+    console.error('Unhandled Error:', err);
+    return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
+        error: {
+            code: ERROR_CODES.INTERNAL_SERVER_ERROR,
+            message: 'Something went wrong.',
+            details: [],
+        },
+    });
 };
 
 module.exports = {

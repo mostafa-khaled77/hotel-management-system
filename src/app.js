@@ -1,28 +1,27 @@
 const express = require('express');
 const { successResponse } = require('./middlewares/successResponse');
 const { errorHandler, notFound } = require('./middlewares/errorHandler');
-const logger = require('./middlewares/logger');
 const cookieParser = require('cookie-parser');
 require('./config/passport');
 const cors = require('cors');
 const corsOptions = require('./config/cors');
+const { default: helmet } = require('helmet');
+const morgan = require('morgan');
+const routes = require('./routes');
 
 // Init App
 const app = express();
 
 // Apply MiddleWares
-app.use(express.json());
+app.use(helmet());
 app.use(cors(corsOptions));
+app.use(morgan('dev'));
+app.use(express.json({ limit: '10kb' }));
 app.use(cookieParser());
-app.use(logger);
 app.use(successResponse);
 
 // Routes
-app.use('/api/v1/rooms', require('./routes/room'));
-app.use('/api/v1/guests', require('./routes/guest'));
-app.use('/api/v1/auth', require('./routes/auth'));
-app.use('/api/v1/users', require('./routes/user'));
-app.use('/api/v1/bookings', require('./routes/booking'));
+app.use(routes);
 
 // Error Handlers
 app.use(notFound);

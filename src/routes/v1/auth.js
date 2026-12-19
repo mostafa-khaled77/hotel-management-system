@@ -3,7 +3,7 @@ const passport = require('passport');
 const {
     googleCallback,
     loginFailed,
-} = require('../controllers/authController');
+} = require('../../controllers/authController');
 const router = express.Router();
 
 router.get(
